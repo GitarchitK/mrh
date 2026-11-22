@@ -46,6 +46,7 @@ export interface ParsedInvoiceItem {
 export interface ParsedInvoiceData {
   customerName?: string;
   customerPhone?: string;
+  customerAddress?: string;
   items: ParsedInvoiceItem[];
   discountRupees?: string;
   notes?: string;
@@ -344,7 +345,15 @@ export const parseInvoiceVoice = (text: string): ParsedInvoiceData => {
     result.customerName = custNameMatch[1].trim();
   }
 
-  // 3. Discount
+  // 3. Customer Address / Locality
+  const addrMatch = clean.match(
+    /(?:address(?: is)?|location(?: is)?|locality(?: is)?|resident of|from)\s+([a-zA-Z0-9\s,.-]{2,40}?)(?:\s+(?:phone|mobile|number|item|items|charge|discount)|,|\.|$)/i
+  );
+  if (addrMatch) {
+    result.customerAddress = addrMatch[1].trim();
+  }
+
+  // 4. Discount
   const discMatch = clean.match(/(?:discount|less|off)\s*(?:is|of)?\s*(?:rs\.?|inr|₹)?\s*(\d+)/i);
   if (discMatch) {
     result.discountRupees = discMatch[1];

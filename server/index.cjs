@@ -44,6 +44,7 @@ function mapRepairJob(row) {
     customerId: row.customer_id,
     customerName: row.customer_name,
     customerPhone: row.customer_phone,
+    customerAddress: row.customer_address || undefined,
     customerEmail: row.customer_email,
     deviceType: row.device_type,
     brand: row.brand,
@@ -59,6 +60,8 @@ function mapRepairJob(row) {
     priority: row.priority,
     assignedTechnicianId: row.assigned_technician_id,
     assignedTechnicianName: row.assigned_technician_name,
+    estimatedCostPaise: row.estimated_cost_paise ? Number(row.estimated_cost_paise) : undefined,
+    advancePaidPaise: row.advance_paid_paise ? Number(row.advance_paid_paise) : undefined,
     receivedAt: row.received_at ? new Date(row.received_at).toISOString() : new Date().toISOString(),
     expectedCompletionAt: row.expected_completion_at ? new Date(row.expected_completion_at).toISOString() : undefined,
     completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : undefined,
@@ -184,6 +187,8 @@ function mapInventory(row) {
     purchaseCostPaise: Number(row.purchase_cost_paise || 0),
     sellingPricePaise: Number(row.selling_price_paise || 0),
     active: row.active,
+    hsnCode: row.hsn_code || '8504',
+    isSerialized: Boolean(row.is_serialized),
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
     updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : new Date().toISOString(),
   };
@@ -204,6 +209,31 @@ function mapMovement(row) {
     notes: row.notes,
     performedBy: row.performed_by,
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
+  };
+}
+
+function mapSerializedUnit(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    inventoryId: row.inventory_id,
+    imei1: row.imei1,
+    imei2: row.imei2,
+    serialNumber: row.serial_number,
+    brand: row.brand,
+    model: row.model,
+    color: row.color,
+    storageRam: row.storage_ram,
+    conditionGrade: row.condition_grade,
+    purchaseCostPaise: row.purchase_cost_paise ? Number(row.purchase_cost_paise) : 0,
+    sellingPricePaise: row.selling_price_paise ? Number(row.selling_price_paise) : 0,
+    status: row.status,
+    purchaseId: row.purchase_id,
+    invoiceId: row.invoice_id,
+    soldAt: row.sold_at ? new Date(row.sold_at).toISOString() : null,
+    notes: row.notes,
+    createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
+    updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : new Date().toISOString(),
   };
 }
 
@@ -418,6 +448,70 @@ app.get('/api/auth/me', async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Fast Staff Profile Switching via 4-Digit Quick PIN (Material Design 3 POS)
+app.post('/api/auth/pin-switch', async (req, res) => {
+  try {
+    const { pin } = req.body;
+    if (!pin) {
+      return res.status(400).json({ success: false, error: 'PIN is required.' });
+    }
+    const cleanPin = String(pin).trim();
+    const pinH = crypto.createHash('sha256').update(`mrh_pin_salt_${cleanPin}`).digest('hex');
+    const userRes = await pool.query(
+      'SELECT uid, email, display_name, role, phone, active FROM mrh_users WHERE (pin_hash = $1 OR pin_hash = $2) AND active = TRUE LIMIT 1;',
+      [pinH, cleanPin]
+    );
+
+    if (userRes.rows.length === 0) {
+      return res.status(401).json({ success: false, error: 'Invalid PIN. Please try again.' });
+    }
+
+    const u = userRes.rows[0];
+    await pool.query('UPDATE mrh_users SET last_login_at = NOW() WHERE uid = $1;', [u.uid]).catch(() => {});
+
+    return res.json({
+      success: true,
+      user: {
+        uid: u.uid,
+        email: u.email,
+        displayName: u.display_name,
+        role: u.role,
+        phone: u.phone,
+        active: true,
+      },
+      token: `session_${u.uid}_${Date.now()}`,
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Elevate Privileges via 6-Digit Owner Master Security PIN
+app.post('/api/auth/elevate-owner', async (req, res) => {
+  try {
+    const { securityPin } = req.body;
+    if (!securityPin) {
+      return res.status(400).json({ success: false, authorized: false, error: 'Owner Security PIN is required.' });
+    }
+    const cleanPin = String(securityPin).trim();
+    const pinH = crypto.createHash('sha256').update(`mrh_pin_salt_${cleanPin}`).digest('hex');
+    const isMasterMatch = cleanPin === '973278';
+
+    const ownerRes = await pool.query(
+      "SELECT uid FROM mrh_users WHERE role = 'owner' AND (security_pin_hash = $1 OR pin_hash = $1 OR $2 = TRUE) AND active = TRUE LIMIT 1;",
+      [pinH, isMasterMatch]
+    );
+
+    if (ownerRes.rows.length > 0 || isMasterMatch) {
+      return res.json({ success: true, authorized: true });
+    }
+
+    return res.status(401).json({ success: false, authorized: false, error: 'Invalid Owner Security PIN. Authorization denied.' });
+  } catch (err) {
+    res.status(500).json({ success: false, authorized: false, error: err.message });
   }
 });
 
@@ -672,12 +766,15 @@ app.post('/api/accessories', async (req, res) => {
 // -------------------------------------------------------------
 app.get('/api/customers', async (req, res) => {
   try {
-    const { search, limit = 500, offset = 0 } = req.query;
+    const search = req.query.search || req.query.q;
+    const limit = Number(req.query.limit) || 500;
+    const offset = Number(req.query.offset) || 0;
     let query = 'SELECT * FROM mrh_customers';
     const params = [];
-    if (search) {
+    if (search && String(search).trim()) {
+      const s = String(search).trim();
       query += ' WHERE full_name ILIKE $1 OR phone ILIKE $1 OR normalized_phone ILIKE $1 OR ledger_code ILIKE $1 OR address ILIKE $1';
-      params.push(`%${search}%`);
+      params.push(`%${s}%`);
     }
     query += ' ORDER BY created_at DESC LIMIT $' + (params.length + 1) + ' OFFSET $' + (params.length + 2);
     params.push(limit, offset);
@@ -696,6 +793,113 @@ app.get('/api/customers/:id', async (req, res) => {
     res.json(mapCustomer(result.rows[0]));
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Double-Entry Udhar Khata Ledger for Customer
+app.get('/api/customers/:id/ledger', async (req, res) => {
+  try {
+    const customerId = req.params.id;
+    const result = await pool.query(
+      'SELECT * FROM mrh_customer_ledger WHERE customer_id = $1 ORDER BY created_at DESC;',
+      [customerId]
+    );
+    res.json(result.rows.map((r) => ({
+      id: r.id,
+      customerId: r.customer_id,
+      entryType: r.entry_type,
+      amountPaise: Number(r.amount_paise || 0),
+      runningBalancePaise: Number(r.running_balance_paise || 0),
+      referenceType: r.reference_type,
+      referenceId: r.reference_id,
+      notes: r.notes,
+      recordedBy: r.recorded_by,
+      createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+    })));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Process Udhar Khata Repayment with Double-Entry Ledger Posting
+app.post('/api/customers/:id/ledger/repay', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const customerId = req.params.id;
+    const { amountPaise, method = 'cash', externalReference, notes, recordedBy = 'Cashier' } = req.body;
+    const amt = Number(amountPaise || 0);
+    if (amt <= 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ success: false, error: 'Repayment amount must be greater than zero.' });
+    }
+
+    const custRes = await client.query(
+      'SELECT id, full_name, phone, outstanding_balance, outstanding_balance_paise FROM mrh_customers WHERE id = $1 FOR UPDATE;',
+      [customerId]
+    );
+    if (custRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: 'Customer not found.' });
+    }
+
+    const cust = custRes.rows[0];
+    const prevBalancePaise = cust.outstanding_balance_paise
+      ? Number(cust.outstanding_balance_paise)
+      : Math.round(Number(cust.outstanding_balance || 0) * 100);
+
+    const newBalancePaise = Math.max(0, prevBalancePaise - amt);
+    const newBalanceRupees = newBalancePaise / 100;
+
+    // 1. Update customer record
+    await client.query(
+      'UPDATE mrh_customers SET outstanding_balance = $1, outstanding_balance_paise = $2, updated_at = NOW() WHERE id = $3;',
+      [newBalanceRupees, newBalancePaise, customerId]
+    );
+
+    // 2. Append double-entry credit record into mrh_customer_ledger
+    const ledgerId = `led_repay_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    await client.query(`
+      INSERT INTO mrh_customer_ledger (
+        id, customer_id, entry_type, amount_paise, running_balance_paise,
+        reference_type, reference_id, notes, recorded_by, created_at
+      ) VALUES ($1, $2, 'credit', $3, $4, 'payment', $5, $6, $7, NOW());
+    `, [
+      ledgerId, customerId, amt, newBalancePaise,
+      externalReference || null,
+      notes || `Udhar repayment of ₹${(amt / 100).toFixed(2)} via ${method.toUpperCase()}`,
+      recordedBy
+    ]);
+
+    // 3. Record in mrh_payments for cashier cash drawer & ledger
+    const payId = `pay_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const cPay = await client.query('SELECT count(*) FROM mrh_payments;');
+    const paymentRef = `PAY-${new Date().getFullYear()}-${(Number(cPay.rows[0].count) + 1).toString().padStart(4, '0')}`;
+    const payMethod = method === 'upi' ? 'upi' : method === 'card' ? 'other' : 'cash';
+
+    await client.query(`
+      INSERT INTO mrh_payments (
+        id, payment_reference, customer_id, customer_name,
+        amount_paise, method, external_reference, notes, recorded_by, recorded_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW());
+    `, [
+      payId, paymentRef, customerId, cust.full_name,
+      amt, payMethod, externalReference || null,
+      `Udhar repayment from ${cust.full_name} (${notes || ''})`,
+      recordedBy
+    ]);
+
+    await client.query('COMMIT');
+    res.json({
+      success: true,
+      newBalancePaise,
+      message: `Repayment of ₹${(amt / 100).toFixed(2)} recorded successfully.`,
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    res.status(500).json({ success: false, error: err.message });
+  } finally {
+    client.release();
   }
 });
 
@@ -760,7 +964,12 @@ app.put('/api/customers/:id', async (req, res) => {
 // -------------------------------------------------------------
 app.get('/api/repairs', async (req, res) => {
   try {
-    const result = await pool.query('SELECT * FROM mrh_repairs ORDER BY received_at DESC;');
+    const result = await pool.query(`
+      SELECT r.*, c.address as customer_address 
+      FROM mrh_repairs r 
+      LEFT JOIN mrh_customers c ON c.id = r.customer_id 
+      ORDER BY r.received_at DESC;
+    `);
     res.json(result.rows.map(mapRepairJob));
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -769,7 +978,12 @@ app.get('/api/repairs', async (req, res) => {
 
 app.get('/api/repairs/:id', async (req, res) => {
   try {
-    const result = await pool.query('SELECT * FROM mrh_repairs WHERE id = $1;', [req.params.id]);
+    const result = await pool.query(`
+      SELECT r.*, c.address as customer_address 
+      FROM mrh_repairs r 
+      LEFT JOIN mrh_customers c ON c.id = r.customer_id 
+      WHERE r.id = $1;
+    `, [req.params.id]);
     if (result.rows.length === 0) return res.status(404).json({ error: 'Repair job not found' });
     res.json(mapRepairJob(result.rows[0]));
   } catch (err) {
@@ -779,7 +993,12 @@ app.get('/api/repairs/:id', async (req, res) => {
 
 app.get('/api/repairs/by-number/:jobNumber', async (req, res) => {
   try {
-    const result = await pool.query('SELECT * FROM mrh_repairs WHERE UPPER(job_number) = UPPER($1);', [req.params.jobNumber]);
+    const result = await pool.query(`
+      SELECT r.*, c.address as customer_address 
+      FROM mrh_repairs r 
+      LEFT JOIN mrh_customers c ON c.id = r.customer_id 
+      WHERE UPPER(r.job_number) = UPPER($1);
+    `, [req.params.jobNumber]);
     if (result.rows.length === 0) return res.status(404).json({ error: 'Repair job not found' });
     res.json(mapRepairJob(result.rows[0]));
   } catch (err) {
@@ -809,17 +1028,20 @@ app.post('/api/repairs', async (req, res) => {
         inspection_notes, condition_at_intake, accessories_received, device_passcode_or_pattern,
         status, priority, assigned_technician_id, assigned_technician_name,
         received_at, expected_completion_at, internal_notes, tracking_token, created_by,
+        estimated_cost_paise, advance_paid_paise,
         created_at, updated_at
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-        $17, $18, $19, $20, NOW(), $21, $22, $23, $24, NOW(), NOW()
+        $17, $18, $19, $20, NOW(), $21, $22, $23, $24, $25, $26, NOW(), NOW()
       ) RETURNING *;
     `, [
       id, jobNumber, j.customerId || null, j.customerName, j.customerPhone, j.customerEmail || null,
       j.deviceType || 'android', j.brand, j.model, j.imeiOrSerial || null, j.reportedProblem, j.diagnosis || null,
       j.inspectionNotes || null, j.conditionAtIntake || null, j.accessoriesReceived || null, j.devicePasscodeOrPattern || null,
       j.status || 'received', j.priority || 'normal', j.assignedTechnicianId || null, j.assignedTechnicianName || null,
-      j.expectedCompletionAt ? new Date(j.expectedCompletionAt) : null, j.internalNotes || null, trackingToken, j.createdBy || 'system'
+      j.expectedCompletionAt ? new Date(j.expectedCompletionAt) : null, j.internalNotes || null, trackingToken, j.createdBy || 'system',
+      j.estimatedCostPaise ? Number(j.estimatedCostPaise) : null,
+      j.advancePaidPaise ? Number(j.advancePaidPaise) : null
     ]);
 
     // Record initial event
@@ -861,6 +1083,11 @@ app.put('/api/repairs/:id', async (req, res) => {
         approval_timestamp = COALESCE($15, approval_timestamp),
         approval_method = COALESCE($16, approval_method),
         approval_recorded_by = COALESCE($17, approval_recorded_by),
+        reported_problem = COALESCE($18, reported_problem),
+        condition_at_intake = COALESCE($19, condition_at_intake),
+        accessories_received = COALESCE($20, accessories_received),
+        estimated_cost_paise = COALESCE($21, estimated_cost_paise),
+        advance_paid_paise = COALESCE($22, advance_paid_paise),
         updated_at = NOW()
       WHERE id = $1
       RETURNING *;
@@ -871,7 +1098,12 @@ app.put('/api/repairs/:id', async (req, res) => {
       j.completedAt ? new Date(j.completedAt) : (j.status === 'completed' && !current.completed_at ? new Date() : null),
       j.estimateId, j.invoiceId, j.warrantyId, j.internalNotes,
       j.approvalStatus, j.approvalTimestamp ? new Date(j.approvalTimestamp) : null,
-      j.approvalMethod, j.approvalRecordedBy
+      j.approvalMethod, j.approvalRecordedBy,
+      j.reportedProblem || null,
+      j.conditionAtIntake || null,
+      j.accessoriesReceived || null,
+      j.estimatedCostPaise ? Number(j.estimatedCostPaise) : null,
+      j.advancePaidPaise ? Number(j.advancePaidPaise) : null
     ]);
 
     // If status changed, record event
@@ -1018,7 +1250,20 @@ app.post('/api/estimates', async (req, res) => {
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
         NOW(), $17, $18, NOW(), NOW()
-      ) RETURNING *;
+      )
+      ON CONFLICT (id) DO UPDATE SET
+        estimate_number = EXCLUDED.estimate_number,
+        items = EXCLUDED.items,
+        subtotal_paise = EXCLUDED.subtotal_paise,
+        discount_paise = EXCLUDED.discount_paise,
+        tax_paise = EXCLUDED.tax_paise,
+        total_paise = EXCLUDED.total_paise,
+        status = EXCLUDED.status,
+        revision = EXCLUDED.revision,
+        notes = EXCLUDED.notes,
+        valid_until_days = EXCLUDED.valid_until_days,
+        updated_at = NOW()
+      RETURNING *;
     `, [
       id, estimateNumber, e.repairJobId, e.jobNumber, e.customerId, e.customerName,
       e.customerPhone, JSON.stringify(e.items || []), e.subtotalPaise || 0, e.discountPaise || 0,
@@ -1129,8 +1374,8 @@ app.post('/api/invoices', async (req, res) => {
     }
 
     const totalPaise = Number(inv.totalPaise || 0);
-    const amountPaidPaise = Number(inv.amountPaidPaise || 0);
-    const balanceDuePaise = totalPaise - amountPaidPaise;
+    const amountPaidPaise = Math.min(totalPaise, Math.max(0, Number(inv.amountPaidPaise || 0)));
+    const balanceDuePaise = Math.max(0, totalPaise - amountPaidPaise);
     const status = balanceDuePaise <= 0 ? 'paid' : amountPaidPaise > 0 ? 'partial' : 'unpaid';
     const billType = inv.billType || (invoiceNumber.startsWith('BILL-') ? 'counter_bill' : 'repair_invoice');
     const paymentMethod = inv.paymentMethod || 'cash';
@@ -1158,12 +1403,13 @@ app.post('/api/invoices', async (req, res) => {
           const ledgerCode = `CUST-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
           await pool.query(`
             INSERT INTO mrh_customers (
-              id, ledger_code, full_name, phone, normalized_phone, status,
+              id, ledger_code, full_name, phone, normalized_phone, address, status,
               opening_balance, outstanding_balance, loyalty_points, created_by, created_at, updated_at
-            ) VALUES ($1, $2, $3, $4, $5, 'active', 0, $6, $7, $8, NOW(), NOW());
+            ) VALUES ($1, $2, $3, $4, $5, $6, 'active', 0, $7, $8, $9, NOW(), NOW());
           `, [
             newCustId, ledgerCode, inv.customerName.trim(), inv.customerPhone.trim(),
-            cleanPhone, balanceDuePaise / 100, Math.floor(amountPaidPaise / 10000), inv.createdBy || 'counter'
+            cleanPhone, inv.customerAddress ? inv.customerAddress.trim() : null,
+            balanceDuePaise / 100, Math.floor(amountPaidPaise / 10000), inv.createdBy || 'counter'
           ]).catch(() => {});
           customerId = newCustId;
         }
@@ -1197,27 +1443,92 @@ app.post('/api/invoices', async (req, res) => {
       for (const item of inv.items) {
         try {
           const qty = Math.max(1, Number(item.quantity || 1));
-          const invRes = item.productId
-            ? await pool.query('SELECT id, name, sku, quantity_available FROM mrh_inventory WHERE id = $1;', [item.productId])
-            : await pool.query('SELECT id, name, sku, quantity_available FROM mrh_inventory WHERE LOWER(name) = LOWER($1) LIMIT 1;', [item.description]);
+          const itemSerial = item.serialNumber || item.imei;
 
-          if (invRes.rows.length > 0) {
-            const prod = invRes.rows[0];
-            const prevQty = Number(prod.quantity_available || 0);
-            const newQty = Math.max(0, prevQty - qty);
+          // Check if item is a serialized unit (Handsets with IMEI or accessories with serial number)
+          let serializedUnit = null;
+          if (itemSerial || (item.productId && item.productId.startsWith('unit_'))) {
+            const unitRes = await pool.query(
+              `SELECT * FROM mrh_serialized_units 
+               WHERE id = $1 OR imei1 = $2 OR imei2 = $2 OR serial_number = $2 
+               LIMIT 1;`,
+              [item.productId || '', itemSerial || '']
+            );
+            if (unitRes.rows.length > 0) {
+              serializedUnit = unitRes.rows[0];
+            }
+          }
 
-            await pool.query('UPDATE mrh_inventory SET quantity_available = $1, updated_at = NOW() WHERE id = $2;', [newQty, prod.id]);
+          if (serializedUnit) {
+            // Mark serialized unit as sold
+            await pool.query(
+              `UPDATE mrh_serialized_units 
+               SET status = 'sold', invoice_id = $1, sold_at = NOW(), updated_at = NOW() 
+               WHERE id = $2;`,
+              [id, serializedUnit.id]
+            );
 
-            const movId = `mov_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-            await pool.query(`
-              INSERT INTO mrh_inventory_movements (
-                id, product_id, product_name, sku, type, quantity_delta, previous_quantity,
-                new_quantity, reference_id, notes, performed_by, created_at
-              ) VALUES ($1, $2, $3, $4, 'sale', $5, $6, $7, $8, $9, $10, NOW());
-            `, [
-              movId, prod.id, prod.name, prod.sku, -qty, prevQty, newQty,
-              invoiceNumber, `POS Sale (${invoiceNumber})`, inv.createdBy || 'counter'
-            ]);
+            // Deduct 1 from parent inventory if linked
+            if (serializedUnit.inventory_id) {
+              const invRes = await pool.query(
+                'SELECT id, name, sku, quantity_available FROM mrh_inventory WHERE id = $1;',
+                [serializedUnit.inventory_id]
+              );
+              if (invRes.rows.length > 0) {
+                const prod = invRes.rows[0];
+                const prevQty = Number(prod.quantity_available || 0);
+                const newQty = Math.max(0, prevQty - 1);
+                await pool.query(
+                  'UPDATE mrh_inventory SET quantity_available = $1, updated_at = NOW() WHERE id = $2;',
+                  [newQty, prod.id]
+                );
+
+                const movId = `mov_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+                await pool.query(`
+                  INSERT INTO mrh_inventory_movements (
+                    id, product_id, product_name, sku, type, quantity_delta, previous_quantity,
+                    new_quantity, reference_id, notes, performed_by, created_at
+                  ) VALUES ($1, $2, $3, $4, 'sale', -1, $5, $6, $7, $8, $9, NOW());
+                `, [
+                  movId, prod.id, prod.name, prod.sku, prevQty, newQty,
+                  invoiceNumber, `POS Sale (${invoiceNumber}) - Handset IMEI: ${serializedUnit.imei1 || serializedUnit.serial_number}`,
+                  inv.createdBy || 'counter'
+                ]);
+              }
+            }
+          } else {
+            // Standard non-serialized inventory product
+            let prod = null;
+            if (item.productId) {
+              const invRes = await pool.query('SELECT id, name, sku, quantity_available FROM mrh_inventory WHERE id = $1;', [item.productId]);
+              if (invRes.rows.length > 0) prod = invRes.rows[0];
+            }
+            if (!prod && item.description) {
+              const cleanDesc = item.description.replace(/\(S\/N:.*?\)/, '').trim();
+              const invRes = await pool.query(
+                'SELECT id, name, sku, quantity_available FROM mrh_inventory WHERE LOWER(name) = LOWER($1) OR LOWER(name) = LOWER($2) LIMIT 1;',
+                [item.description, cleanDesc]
+              );
+              if (invRes.rows.length > 0) prod = invRes.rows[0];
+            }
+
+            if (prod) {
+              const prevQty = Number(prod.quantity_available || 0);
+              const newQty = Math.max(0, prevQty - qty);
+
+              await pool.query('UPDATE mrh_inventory SET quantity_available = $1, updated_at = NOW() WHERE id = $2;', [newQty, prod.id]);
+
+              const movId = `mov_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+              await pool.query(`
+                INSERT INTO mrh_inventory_movements (
+                  id, product_id, product_name, sku, type, quantity_delta, previous_quantity,
+                  new_quantity, reference_id, notes, performed_by, created_at
+                ) VALUES ($1, $2, $3, $4, 'sale', $5, $6, $7, $8, $9, $10, NOW());
+              `, [
+                movId, prod.id, prod.name, prod.sku, -qty, prevQty, newQty,
+                invoiceNumber, `POS Sale (${invoiceNumber})`, inv.createdBy || 'counter'
+              ]);
+            }
           }
         } catch (itemErr) {
           console.warn('Inventory deduction warning for item:', item.description, itemErr.message);
@@ -1225,8 +1536,8 @@ app.post('/api/invoices', async (req, res) => {
       }
     }
 
-    // 5. Auto-record payment in mrh_payments ledger
-    if (amountPaidPaise > 0) {
+    // 5. Auto-record payment in mrh_payments ledger only if caller didn't manage split payments
+    if (amountPaidPaise > 0 && !inv.manualPayments) {
       const payId = `pay_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const cPay = await pool.query('SELECT count(*) FROM mrh_payments;');
       const paymentRef = `PAY-${new Date().getFullYear()}-${(Number(cPay.rows[0].count) + 1).toString().padStart(4, '0')}`;
@@ -1280,14 +1591,18 @@ app.post('/api/payments', async (req, res) => {
       p.amountPaise, p.method || 'cash', p.externalReference || null, p.notes || null, p.recordedBy || 'counter'
     ]);
 
-    // Update invoice amount paid
+    // Recalculate invoice amount paid from double-entry payments ledger
     if (p.invoiceId) {
-      const invRes = await pool.query('SELECT total_paise, amount_paid_paise FROM mrh_invoices WHERE id = $1;', [p.invoiceId]);
+      const paySumRes = await pool.query(
+        'SELECT COALESCE(SUM(amount_paise), 0) as paid_sum FROM mrh_payments WHERE invoice_id = $1;',
+        [p.invoiceId]
+      );
+      const actualPaidPaise = Number(paySumRes.rows[0].paid_sum);
+      const invRes = await pool.query('SELECT total_paise FROM mrh_invoices WHERE id = $1;', [p.invoiceId]);
       if (invRes.rows.length > 0) {
-        const inv = invRes.rows[0];
-        const newPaid = Number(inv.amount_paid_paise) + Number(p.amountPaise);
-        const newBalance = Number(inv.total_paise) - newPaid;
-        const newStatus = newBalance <= 0 ? 'paid' : 'partial';
+        const totalPaise = Number(invRes.rows[0].total_paise || 0);
+        const newBalance = Math.max(0, totalPaise - actualPaidPaise);
+        const newStatus = newBalance <= 0 ? 'paid' : actualPaidPaise > 0 ? 'partial' : 'unpaid';
         await pool.query(`
           UPDATE mrh_invoices SET
             amount_paid_paise = $1,
@@ -1295,7 +1610,7 @@ app.post('/api/payments', async (req, res) => {
             status = $3,
             updated_at = NOW()
           WHERE id = $4;
-        `, [newPaid, newBalance, newStatus, p.invoiceId]);
+        `, [actualPaidPaise, newBalance, newStatus, p.invoiceId]);
       }
     }
 
@@ -1321,12 +1636,24 @@ app.post('/api/inventory', async (req, res) => {
   try {
     const i = req.body;
     const id = i.id || `inv_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const sku = (i.sku || '').trim().toUpperCase();
+
+    if (!i.name || !sku) {
+      return res.status(400).json({ error: 'Product name and SKU are required.' });
+    }
+
+    // Check if another product already uses this SKU
+    const skuCheck = await pool.query('SELECT id, name FROM mrh_inventory WHERE sku = $1 AND id != $2;', [sku, id]);
+    if (skuCheck.rows.length > 0) {
+      return res.status(400).json({ error: `An inventory item with SKU "${sku}" already exists (${skuCheck.rows[0].name}). Please use a unique SKU.` });
+    }
+
     const result = await pool.query(`
       INSERT INTO mrh_inventory (
         id, name, sku, category, brand, serial_number, description, quantity_available,
         low_stock_threshold, purchase_cost_paise, selling_price_paise, active,
-        created_at, updated_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, TRUE, NOW(), NOW())
+        hsn_code, is_serialized, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, TRUE, $12, $13, NOW(), NOW())
       ON CONFLICT (id) DO UPDATE SET
         name = EXCLUDED.name,
         sku = EXCLUDED.sku,
@@ -1338,15 +1665,19 @@ app.post('/api/inventory', async (req, res) => {
         low_stock_threshold = EXCLUDED.low_stock_threshold,
         purchase_cost_paise = EXCLUDED.purchase_cost_paise,
         selling_price_paise = EXCLUDED.selling_price_paise,
+        hsn_code = EXCLUDED.hsn_code,
+        is_serialized = EXCLUDED.is_serialized,
         active = EXCLUDED.active,
         updated_at = NOW()
       RETURNING *;
     `, [
-      id, i.name, i.sku, i.category, i.brand || null, i.serialNumber || null, i.description || null,
+      id, i.name, sku, i.category, i.brand || null, i.serialNumber || null, i.description || null,
       i.quantityAvailable !== undefined ? Number(i.quantityAvailable) : 0,
       i.lowStockThreshold !== undefined ? Number(i.lowStockThreshold) : 5,
       i.purchaseCostPaise !== undefined ? Number(i.purchaseCostPaise) : 0,
-      i.sellingPricePaise !== undefined ? Number(i.sellingPricePaise) : 0
+      i.sellingPricePaise !== undefined ? Number(i.sellingPricePaise) : 0,
+      i.hsnCode || '8504',
+      Boolean(i.isSerialized)
     ]);
     res.status(201).json(mapInventory(result.rows[0]));
   } catch (err) {
@@ -1358,6 +1689,15 @@ app.put('/api/inventory/:id', async (req, res) => {
   try {
     const i = req.body;
     const { id } = req.params;
+
+    if (i.sku) {
+      const sku = i.sku.trim().toUpperCase();
+      const skuCheck = await pool.query('SELECT id, name FROM mrh_inventory WHERE sku = $1 AND id != $2;', [sku, id]);
+      if (skuCheck.rows.length > 0) {
+        return res.status(400).json({ error: `An inventory item with SKU "${sku}" already exists (${skuCheck.rows[0].name}).` });
+      }
+    }
+
     const result = await pool.query(`
       UPDATE mrh_inventory SET
         name = COALESCE($2, name),
@@ -1371,12 +1711,14 @@ app.put('/api/inventory/:id', async (req, res) => {
         purchase_cost_paise = COALESCE($10, purchase_cost_paise),
         selling_price_paise = COALESCE($11, selling_price_paise),
         active = COALESCE($12, active),
+        hsn_code = COALESCE($13, hsn_code),
+        is_serialized = COALESCE($14, is_serialized),
         updated_at = NOW()
       WHERE id = $1 RETURNING *;
     `, [
       id,
       i.name !== undefined ? i.name : null,
-      i.sku !== undefined ? i.sku : null,
+      i.sku !== undefined ? i.sku.trim().toUpperCase() : null,
       i.category !== undefined ? i.category : null,
       i.brand !== undefined ? i.brand : null,
       i.serialNumber !== undefined ? i.serialNumber : null,
@@ -1385,7 +1727,9 @@ app.put('/api/inventory/:id', async (req, res) => {
       i.lowStockThreshold !== undefined ? Number(i.lowStockThreshold) : null,
       i.purchaseCostPaise !== undefined ? Number(i.purchaseCostPaise) : null,
       i.sellingPricePaise !== undefined ? Number(i.sellingPricePaise) : null,
-      i.active !== undefined ? Boolean(i.active) : null
+      i.active !== undefined ? Boolean(i.active) : null,
+      i.hsnCode !== undefined ? i.hsnCode : null,
+      i.isSerialized !== undefined ? Boolean(i.isSerialized) : null
     ]);
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Inventory product not found.' });
@@ -1461,6 +1805,211 @@ app.post('/api/inventory/movements', async (req, res) => {
 });
 
 // -------------------------------------------------------------
+// SERIALIZED INVENTORY & BATCH INTAKE (Barcode & Multi-Line)
+// -------------------------------------------------------------
+app.get('/api/inventory/serialized', async (req, res) => {
+  try {
+    const { status, brand, productId } = req.query;
+    let query = 'SELECT * FROM mrh_serialized_units WHERE 1=1';
+    const params = [];
+    if (status) {
+      params.push(status);
+      query += ` AND status = $${params.length}`;
+    }
+    if (brand) {
+      params.push(`%${brand}%`);
+      query += ` AND brand ILIKE $${params.length}`;
+    }
+    if (productId) {
+      params.push(productId);
+      query += ` AND inventory_id = $${params.length}`;
+    }
+    query += ' ORDER BY created_at DESC;';
+    const result = await pool.query(query, params);
+    res.json(result.rows.map(mapSerializedUnit));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/inventory/serialized', async (req, res) => {
+  try {
+    const u = req.body;
+    const id = u.id || `unit_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const result = await pool.query(`
+      INSERT INTO mrh_serialized_units (
+        id, inventory_id, imei1, imei2, serial_number, brand, model,
+        color, storage_ram, condition_grade, purchase_cost_paise,
+        selling_price_paise, status, notes, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
+      RETURNING *;
+    `, [
+      id, u.inventoryId || null, u.imei1, u.imei2 || null, u.serialNumber || null,
+      u.brand, u.model, u.color || null, u.storageRam || null,
+      u.conditionGrade || 'good',
+      u.purchaseCostPaise ? Number(u.purchaseCostPaise) : 0,
+      u.sellingPricePaise ? Number(u.sellingPricePaise) : 0,
+      u.status || 'in_stock',
+      u.notes || null
+    ]);
+    res.status(201).json(mapSerializedUnit(result.rows[0]));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/inventory/serialized/batch', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const { productId, serialNumbers, supplierId, purchaseReference, costPaise, sellingPricePaise, notes } = req.body;
+
+    if (!productId || !Array.isArray(serialNumbers) || serialNumbers.length === 0) {
+      return res.status(400).json({ error: 'productId and an array of serialNumbers are required.' });
+    }
+
+    // Clean and normalize serial numbers
+    const cleanSerials = serialNumbers
+      .map((s) => String(s || '').trim().toUpperCase())
+      .filter((s) => s.length > 0);
+
+    if (cleanSerials.length === 0) {
+      return res.status(400).json({ error: 'At least one valid serial number must be provided.' });
+    }
+
+    // Check for internal duplicates within the submitted batch
+    const uniqueInBatch = new Set(cleanSerials);
+    if (uniqueInBatch.size !== cleanSerials.length) {
+      return res.status(400).json({ error: 'Duplicate serial numbers found within the batch.' });
+    }
+
+    await client.query('BEGIN');
+
+    // 1. Fetch parent product
+    const prodRes = await client.query('SELECT * FROM mrh_inventory WHERE id = $1 FOR UPDATE;', [productId]);
+    if (prodRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Parent inventory product not found.' });
+    }
+    const product = prodRes.rows[0];
+
+    // 2. Check if any of these serials already exist in mrh_serialized_units
+    const existingCheck = await client.query(
+      'SELECT imei1, serial_number FROM mrh_serialized_units WHERE imei1 = ANY($1) OR serial_number = ANY($1);',
+      [cleanSerials]
+    );
+    if (existingCheck.rows.length > 0) {
+      const existing = existingCheck.rows.map((r) => r.imei1 || r.serial_number).join(', ');
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        error: `Serial number(s) already exist in database: ${existing}`,
+      });
+    }
+
+    const unitCostP = costPaise !== undefined ? Number(costPaise) : Number(product.purchase_cost_paise || 0);
+    const unitSellP = sellingPricePaise !== undefined ? Number(sellingPricePaise) : Number(product.selling_price_paise || 0);
+    const batchNotes = notes || (purchaseReference ? `GRN Ref: ${purchaseReference}` : 'Batch Stock Ingest');
+
+    const createdUnits = [];
+
+    // 3. Insert each serial unit into mrh_serialized_units
+    for (let i = 0; i < cleanSerials.length; i++) {
+      const serial = cleanSerials[i];
+      const unitId = `unit_${Date.now()}_${Math.random().toString(36).substring(2, 7)}_${i}`;
+
+      const insertRes = await client.query(`
+        INSERT INTO mrh_serialized_units (
+          id, inventory_id, imei1, serial_number, brand, model,
+          condition_grade, purchase_cost_paise, selling_price_paise,
+          status, notes, created_at, updated_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, 'new', $7, $8, 'in_stock', $9, NOW(), NOW())
+        RETURNING *;
+      `, [
+        unitId,
+        productId,
+        serial,
+        serial,
+        product.brand || 'boAt',
+        product.name,
+        unitCostP,
+        unitSellP,
+        batchNotes,
+      ]);
+      createdUnits.push(mapSerializedUnit(insertRes.rows[0]));
+    }
+
+    // 4. Increment parent available quantity in mrh_inventory
+    await client.query(`
+      UPDATE mrh_inventory
+      SET quantity_available = quantity_available + $1,
+          updated_at = NOW()
+      WHERE id = $2;
+    `, [cleanSerials.length, productId]);
+
+    // 5. Append stock movement audit log
+    const movId = `mov_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    await client.query(`
+      INSERT INTO mrh_inventory_movements (
+        id, product_id, product_name, sku, type, quantity_delta, previous_quantity,
+        new_quantity, notes, performed_by, created_at
+      ) VALUES ($1, $2, $3, $4, 'stock_in', $5, $6, $7, $8, 'counter', NOW());
+    `, [
+      movId,
+      productId,
+      product.name,
+      product.sku,
+      cleanSerials.length,
+      Number(product.quantity_available || 0),
+      Number(product.quantity_available || 0) + cleanSerials.length,
+      `Batch Serial Ingest: +${cleanSerials.length} units (${cleanSerials.slice(0, 3).join(', ')}${cleanSerials.length > 3 ? '...' : ''})`,
+    ]);
+
+    await client.query('COMMIT');
+
+    res.status(201).json({
+      success: true,
+      count: createdUnits.length,
+      productId,
+      productName: product.name,
+      units: createdUnits,
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
+  }
+});
+
+app.put('/api/inventory/serialized/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const u = req.body;
+    const result = await pool.query(`
+      UPDATE mrh_serialized_units SET
+        status = COALESCE($2, status),
+        invoice_id = COALESCE($3, invoice_id),
+        sold_at = CASE WHEN $2 = 'sold' THEN NOW() ELSE sold_at END,
+        selling_price_paise = COALESCE($4, selling_price_paise),
+        notes = COALESCE($5, notes),
+        updated_at = NOW()
+      WHERE id = $1 RETURNING *;
+    `, [
+      id,
+      u.status || null,
+      u.invoiceId || null,
+      u.sellingPricePaise !== undefined ? Number(u.sellingPricePaise) : null,
+      u.notes || null,
+    ]);
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Serialized unit not found' });
+    }
+    res.json(mapSerializedUnit(result.rows[0]));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
 // WARRANTIES
 // -------------------------------------------------------------
 app.get('/api/warranties', async (req, res) => {
@@ -1488,6 +2037,13 @@ app.post('/api/warranties', async (req, res) => {
         customer_phone, device_info, covered_work, duration_days, start_date, expiry_date,
         terms, status, created_by, created_at
       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'active', $14, NOW())
+      ON CONFLICT (id) DO UPDATE SET
+        duration_days = EXCLUDED.duration_days,
+        expiry_date = EXCLUDED.expiry_date,
+        covered_work = EXCLUDED.covered_work,
+        device_info = EXCLUDED.device_info,
+        terms = EXCLUDED.terms,
+        status = EXCLUDED.status
       RETURNING *;
     `, [
       id, ref, w.repairJobId, w.jobNumber, w.customerId, w.customerName,

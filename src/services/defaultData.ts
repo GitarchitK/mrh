@@ -1,4 +1,4 @@
-import { BusinessSettings, ServiceItem, AccessoryItem } from '../types';
+import { BusinessSettings, ServiceItem, AccessoryItem, InventoryProduct, SerializedUnit } from '../types';
 
 export const DEFAULT_BUSINESS_SETTINGS: BusinessSettings = {
   businessName: 'Mobile Repairing House',
@@ -496,3 +496,10 @@ export const FAQ_ITEMS = [
     answer: 'You can call Debasish directly at +91 97327 89938 or send a WhatsApp message anytime at +91 97327 89938.',
   },
 ];
+
+
+// No mock stock - inventory stock is managed exclusively by Owner and Staff
+export const INITIAL_INVENTORY: InventoryProduct[] = [];
+
+// No mock serialized units - units are ingested exclusively by Owner and Staff
+export const INITIAL_SERIALIZED_UNITS: SerializedUnit[] = [];

@@ -50,12 +50,21 @@ export interface BusinessSettings {
 
 export interface Customer {
   id: string;
+  ledgerCode?: string;
   fullName: string;
   phone: string;
   normalizedPhone: string;
+  secondaryPhone?: string;
   email?: string;
   address?: string;
   notes?: string;
+  tags?: string;
+  status?: string;
+  openingBalance?: number;
+  outstandingBalance?: number;
+  outstandingBalancePaise?: number;
+  creditLimitPaise?: number;
+  loyaltyPoints?: number;
   createdAt: string;
   updatedAt: string;
   createdBy?: string;
@@ -160,6 +169,7 @@ export interface RepairJob {
   customerId: string;
   customerName: string;
   customerPhone: string;
+  customerAddress?: string;
   customerEmail?: string;
   deviceType: DeviceType;
   brand: string;
@@ -220,6 +230,7 @@ export interface Estimate {
   customerId: string;
   customerName: string;
   customerPhone: string;
+  customerAddress?: string;
   items: EstimateLineItem[];
   subtotalPaise: number;
   discountPaise: number;
@@ -249,18 +260,22 @@ export interface InvoiceLineItem {
   quantity: number;
   unitPricePaise: number;
   totalPaise: number;
+  hsnCode?: string;
+  imei?: string;
+  serialNumber?: string;
 }
 
 export interface Invoice {
   id: string;
   invoiceNumber: string; // e.g. INV-2026-0001 or BILL-2026-0001
   paymentMethod?: string;
-  billType?: 'counter_bill' | 'repair_invoice';
+  billType?: 'counter_bill' | 'repair_invoice' | 'bill_of_supply';
   repairJobId?: string;
   jobNumber?: string;
   customerId: string;
   customerName: string;
   customerPhone: string;
+  customerAddress?: string;
   items: InvoiceLineItem[];
   subtotalPaise: number;
   discountPaise: number;
@@ -296,7 +311,7 @@ export interface InventoryProduct {
   id: string;
   name: string;
   sku: string;
-  category: 'displays' | 'batteries' | 'charging_ports' | 'cables' | 'chargers' | 'earphones' | 'headphones' | 'power_banks' | 'back_glass' | 'cameras' | 'other';
+  category: 'displays' | 'batteries' | 'charging_ports' | 'cables' | 'chargers' | 'earphones' | 'headphones' | 'power_banks' | 'back_glass' | 'cameras' | 'phones' | 'other';
   brand?: string;
   serialNumber?: string;
   description?: string;
@@ -332,6 +347,7 @@ export interface Warranty {
   customerId: string;
   customerName: string;
   customerPhone: string;
+  customerAddress?: string;
   deviceInfo: string;
   coveredWork: string;
   durationDays: number;
@@ -342,6 +358,45 @@ export interface Warranty {
   voidReason?: string;
   createdBy: string;
   createdAt: string;
+}
+
+export interface SerializedUnit {
+  id: string;
+  inventoryId?: string;
+  imei1: string;
+  imei2?: string;
+  serialNumber?: string;
+  brand: string;
+  model: string;
+  color?: string;
+  storageRam?: string;
+  conditionGrade: 'new' | 'like_new' | 'good' | 'fair' | 'refurbished';
+  purchaseCostPaise: number;
+  sellingPricePaise: number;
+  status: 'in_stock' | 'sold' | 'reserved' | 'repair_bench' | 'returned';
+  purchaseId?: string;
+  invoiceId?: string;
+  soldAt?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Supplier {
+  id: string;
+  supplierCode: string;
+  name: string;
+  contactPerson?: string;
+  phone: string;
+  email?: string;
+  gstin?: string;
+  city?: string;
+  state?: string;
+  currentBalancePaise: number;
+  notes?: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface StaffUser {

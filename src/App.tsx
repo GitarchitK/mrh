@@ -47,6 +47,7 @@ import { WarrantiesPage } from './pages/admin/WarrantiesPage';
 import { ReportsPage } from './pages/admin/ReportsPage';
 import { StaffPage } from './pages/admin/StaffPage';
 import { SettingsPage } from './pages/admin/SettingsPage';
+import { UdharKhataPage } from './pages/admin/UdharKhataPage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -105,6 +106,7 @@ export const App: React.FC = () => {
                 <Route path="enquiries" element={<EnquiriesPage />} />
                 <Route path="customers" element={<CustomersPage />} />
                 <Route path="customers/:customerId" element={<CustomerDetailPage />} />
+                <Route path="udhar" element={<UdharKhataPage />} />
                 <Route path="repairs" element={<RepairsListPage />} />
                 <Route path="repairs/new" element={<RepairIntakePage />} />
                 <Route path="repairs/:repairId" element={<RepairDetailPage />} />

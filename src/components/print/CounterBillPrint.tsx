@@ -1,23 +1,17 @@
 import React, { useState, useRef } from 'react';
 import { Invoice, BusinessSettings } from '../../types';
 import { formatDate, formatDateTime, formatPhoneNumber } from '../../lib/utils';
-import { formatPaiseToINR } from '../../lib/money';
+import { formatPaiseToINR, paiseToWordsINR } from '../../lib/money';
 import {
   Printer,
-  CheckCircle,
-  AlertCircle,
-  QrCode,
-  ShieldCheck,
   Receipt,
-  Smartphone,
   Phone,
   MessageSquare,
   Check,
   Copy,
-  FileText,
   MapPin,
-  Clock,
-  Sparkles,
+  X,
+  ShieldCheck,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 
@@ -36,7 +30,6 @@ export const CounterBillPrint: React.FC<CounterBillPrintProps> = ({ invoice, set
   const isPartial = invoice.amountPaidPaise > 0 && invoice.balanceDuePaise > 0;
 
   const shopName = settings.businessName || 'Mobile Repairing House';
-  const ownerName = settings.ownerContactName || 'Debasish';
   const shopPhone = settings.phone || '+91 97327 89938';
   const shopAddress =
     settings.fullAddress ||
@@ -52,23 +45,23 @@ export const CounterBillPrint: React.FC<CounterBillPrintProps> = ({ invoice, set
       .join('\n');
 
     const msg = `*${shopName.toUpperCase()} • APPLE & SMARTPHONE CARE*
-*Official Customer Bill & Service Receipt*
+*Official Bill of Supply (GST Composition Scheme)*
 --------------------------------------------
 *Invoice No:* ${invoice.invoiceNumber}
 *Date:* ${formatDateTime(invoice.issuedAt)}
 *Customer:* ${invoice.customerName}
-${invoice.customerPhone ? `*Phone:* ${invoice.customerPhone}\n` : ''}${invoice.jobNumber ? `*Job Reference:* ${invoice.jobNumber}\n` : ''}
+${invoice.customerPhone ? `*Phone:* ${invoice.customerPhone}\n` : ''}${invoice.customerAddress ? `*Address:* ${invoice.customerAddress}\n` : ''}${invoice.jobNumber ? `*Job Reference:* ${invoice.jobNumber}\n` : ''}
 *Itemized Summary:*
 ${itemListText}
 --------------------------------------------
 *Subtotal:* ${formatPaiseToINR(invoice.subtotalPaise)}
-${invoice.discountPaise > 0 ? `*Discount Applied:* -${formatPaiseToINR(invoice.discountPaise)}\n` : ''}${invoice.taxPaise > 0 ? `*GST / Tax:* ${formatPaiseToINR(invoice.taxPaise)}\n` : ''}*TOTAL AMOUNT:* ${formatPaiseToINR(invoice.totalPaise)}
+${invoice.discountPaise > 0 ? `*Discount Applied:* -${formatPaiseToINR(invoice.discountPaise)}\n` : ''}*TOTAL AMOUNT:* ${formatPaiseToINR(invoice.totalPaise)}
 *Amount Paid:* ${formatPaiseToINR(invoice.amountPaidPaise)}
 *Balance Due:* ${formatPaiseToINR(invoice.balanceDuePaise)}
-*Status:* ${isPaidInFull ? 'PAID IN FULL ✅' : isPartial ? 'PARTIALLY PAID ⚠️' : 'UNPAID ❌'}
+*Status:* ${isPaidInFull ? 'PAID IN FULL ✅' : isPartial ? 'PARTIALLY PAID ⚠️' : 'UDHAR / DUE ❌'}
 --------------------------------------------
 *Store Location:* ${shopAddress}
-*Helpline / WhatsApp:* ${shopPhone} (${ownerName})
+*Helpline / WhatsApp:* ${shopPhone}
 *Thank you for choosing ${shopName}!*`;
 
     const encodedMsg = encodeURIComponent(msg);
@@ -78,13 +71,7 @@ ${invoice.discountPaise > 0 ? `*Discount Applied:* -${formatPaiseToINR(invoice.d
     window.open(waUrl, '_blank', 'noopener,noreferrer');
   };
 
-  // UPI Payment Link & QR Code
-  const upiPayee = settings?.phone ? `${settings.phone.replace(/\D/g, '')}@upi` : '9732789938@upi';
-  const totalRupees = (invoice.totalPaise / 100).toFixed(2);
-  const upiUrl = `upi://pay?pa=${upiPayee}&pn=Mobile%20Repairing%20House&am=${totalRupees}&cu=INR&tn=Bill%20${invoice.invoiceNumber}`;
-  const qrCodeImgSrc = `https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(upiUrl)}`;
-
-  // Dedicated High-DPI Isolated Print Engine for Apple-Style Invoice
+  // High-DPI Isolated Print Engine guaranteed for Exact A5 Single-Page Output
   const handleExactPrint = () => {
     if (!printContainerRef.current) {
       window.print();
@@ -113,8 +100,8 @@ ${invoice.discountPaise > 0 ? `*Discount Applied:* -${formatPaiseToINR(invoice.d
 
     const pageCss =
       paperFormat === 'a4'
-        ? `@page { size: A4 portrait; margin: 8mm 10mm; } .apple-bill-container { max-width: 190mm !important; }`
-        : `@page { size: A5 portrait; margin: 4mm 6mm; } .apple-bill-container { max-width: 138mm !important; }`;
+        ? `@page { size: A4 portrait; margin: 8mm 10mm; } .bill-container { max-width: 190mm !important; }`
+        : `@page { size: A5 portrait; margin: 4mm 5mm; } .bill-container { max-width: 140mm !important; max-height: 202mm !important; }`;
 
     doc.open();
     doc.write(`
@@ -122,10 +109,10 @@ ${invoice.discountPaise > 0 ? `*Discount Applied:* -${formatPaiseToINR(invoice.d
       <html>
         <head>
           <meta charset="utf-8" />
-          <title>Invoice_${invoice.invoiceNumber}_Mobile_Repairing_House</title>
+          <title>Invoice_${invoice.invoiceNumber}_Rajib_da_Mobile_Repairing_House</title>
           <link rel="preconnect" href="https://fonts.googleapis.com">
           <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-          <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+          <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet">
           <script src="https://cdn.tailwindcss.com"></script>
           <style>
             ${pageCss}
@@ -136,27 +123,30 @@ ${invoice.discountPaise > 0 ? `*Discount Applied:* -${formatPaiseToINR(invoice.d
               color-adjust: exact !important;
             }
             html, body {
-              margin: 0;
-              padding: 0;
+              margin: 0 !important;
+              padding: 0 !important;
               background: #ffffff !important;
-              color: #09090b !important;
-              font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", "Inter", sans-serif;
-              width: 100%;
+              color: #0f172a !important;
+              font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Inter", sans-serif;
+              width: 100% !important;
+              height: 100% !important;
             }
-            .apple-bill-container {
-              width: 100%;
-              margin: 0 auto;
+            .bill-container {
+              width: 100% !important;
+              margin: 0 auto !important;
+              page-break-inside: avoid !important;
+              page-break-after: avoid !important;
             }
             .no-print {
               display: none !important;
             }
-            tr {
-              page-break-inside: avoid;
+            tr, td, th {
+              page-break-inside: avoid !important;
             }
           </style>
         </head>
         <body class="p-0">
-          <div class="apple-bill-container">
+          <div class="bill-container">
             ${billHtml}
           </div>
         </body>
@@ -164,6 +154,7 @@ ${invoice.discountPaise > 0 ? `*Discount Applied:* -${formatPaiseToINR(invoice.d
     `);
     doc.close();
 
+    // Wait briefly for images (especially stamp image) to load into iframe DOM before opening print dialog
     setTimeout(() => {
       try {
         iframe.contentWindow?.focus();
@@ -183,49 +174,52 @@ ${invoice.discountPaise > 0 ? `*Discount Applied:* -${formatPaiseToINR(invoice.d
 
   return (
     <div className="printable-bill-root text-slate-900 font-sans">
-      {/* Top Action Bar (Hidden in Print) */}
-      <div className="no-print bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3 mb-5">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-            <h2 className="text-sm sm:text-base font-black text-slate-900 tracking-tight flex items-center gap-2">
-              <Receipt className="w-4 h-4 text-slate-900" />
-              Official Tax Invoice & Payment Receipt
-            </h2>
+      {/* Top Action Bar (Clean, Professional, Non-tabbed Action Row) */}
+      <div className="no-print bg-white p-3 sm:p-3.5 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3 mb-4">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-xl bg-slate-900 text-white flex items-center justify-center">
+            <Receipt className="w-4 h-4 text-white" />
           </div>
-          <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-2">
-            <span>
-              Bill No: <strong className="font-mono text-slate-900 font-bold">{invoice.invoiceNumber}</strong>
-            </span>
-            <span>&bull;</span>
-            <span>{invoice.customerName}</span>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-slate-900">
+                Official Bill of Supply
+              </span>
+              <span className="font-mono text-xs font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                {invoice.invoiceNumber}
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-500">
+              Customer: <strong className="text-slate-800">{invoice.customerName}</strong>
+              {invoice.customerPhone && <span> &bull; {invoice.customerPhone}</span>}
+            </div>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Paper Size Switcher */}
-          <div className="flex items-center rounded-xl bg-slate-100 p-0.5 border border-slate-200 text-xs font-semibold">
+          {/* Paper Format Selector */}
+          <div className="flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200 text-xs font-semibold">
             <button
               type="button"
               onClick={() => setPaperFormat('a5')}
-              className={`px-2.5 py-1 rounded-lg transition-all ${
+              className={`px-3 py-1 rounded-lg transition-all ${
                 paperFormat === 'a5'
-                  ? 'bg-white text-slate-950 font-bold shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white text-slate-900 shadow-xs font-bold'
+                  : 'text-slate-500 hover:text-slate-800'
               }`}
             >
-              A5 (Counter)
+              A5 Standard
             </button>
             <button
               type="button"
               onClick={() => setPaperFormat('a4')}
-              className={`px-2.5 py-1 rounded-lg transition-all ${
+              className={`px-3 py-1 rounded-lg transition-all ${
                 paperFormat === 'a4'
-                  ? 'bg-white text-slate-950 font-bold shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white text-slate-900 shadow-xs font-bold'
+                  : 'text-slate-500 hover:text-slate-800'
               }`}
             >
-              A4 (Standard)
+              A4 Sheet
             </button>
           </div>
 
@@ -237,14 +231,14 @@ ${invoice.discountPaise > 0 ? `*Discount Applied:* -${formatPaiseToINR(invoice.d
             leftIcon={copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
             onClick={handleCopyBillNo}
           >
-            {copied ? 'Copied' : 'Copy No'}
+            {copied ? 'Copied' : 'Copy'}
           </Button>
 
           {/* WhatsApp Share */}
           <Button
             size="sm"
             variant="outline"
-            className="text-xs bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
+            className="text-xs bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100 font-semibold"
             leftIcon={<MessageSquare className="w-3.5 h-3.5 text-emerald-600" />}
             onClick={handleWhatsAppShare}
             title="Send formatted receipt on WhatsApp"
@@ -256,192 +250,199 @@ ${invoice.discountPaise > 0 ? `*Discount Applied:* -${formatPaiseToINR(invoice.d
           <Button
             size="sm"
             variant="primary"
-            className="text-xs bg-slate-950 hover:bg-slate-900 text-white font-bold shadow-xs"
+            className="text-xs bg-[#0B132B] hover:bg-slate-800 text-white font-bold shadow-xs px-4"
             leftIcon={<Printer className="w-3.5 h-3.5" />}
             onClick={handleExactPrint}
           >
-            Print {paperFormat.toUpperCase()} Bill
+            Print Bill
           </Button>
 
           {onClose && (
-            <Button size="sm" variant="outline" onClick={onClose} className="text-xs">
-              Close
-            </Button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 transition-colors"
+              title="Close Print Preview"
+            >
+              <X className="w-4 h-4" />
+            </button>
           )}
         </div>
       </div>
 
       {/* ============================================================== */}
-      {/* APPLE ORIGINAL STYLE PRINTABLE BILL CONTAINER                  */}
+      {/* PROFESSIONAL RETAIL TAX INVOICE / BILL OF SUPPLY DOCUMENT      */}
+      {/* Sharp, ruled, corporate format with authentic stamp seal       */}
       {/* ============================================================== */}
       <div
         ref={printContainerRef}
-        className={`apple-bill-container mx-auto transition-all ${
+        className={`bill-container mx-auto transition-all ${
           paperFormat === 'a4' ? 'max-w-[760px]' : 'max-w-[620px]'
         }`}
       >
-        <div className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-7 shadow-xs text-slate-900 text-xs leading-relaxed font-sans">
-          {/* Sleek Top Monochrome Header */}
-          <div className="flex justify-between items-start gap-5 border-b border-slate-200 pb-4 mb-4">
-            {/* Left: Apple-Style Brand Identity */}
-            <div className="flex items-start gap-3.5">
-              <img
-                src="/images/logo.png"
-                alt="Mobile Repairing House"
-                className="w-12 h-12 sm:w-14 sm:h-14 object-contain rounded-2xl p-1 bg-white border border-slate-200/90 shadow-2xs shrink-0"
-              />
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[9px] font-black tracking-widest uppercase px-2 py-0.5 rounded-full bg-slate-900 text-white">
-                    Specialist Care
-                  </span>
-                  <span className="text-[10px] text-slate-400 font-medium hidden sm:inline">&bull;</span>
-                  <span className="text-[10px] text-slate-500 font-semibold hidden sm:inline">
-                    Dunlop &bull; Kolkata
+        <div className="bg-white border-2 border-slate-900 p-4 sm:p-5 text-slate-900 text-[10px] leading-tight font-sans shadow-xs">
+          {/* ============================================================ */}
+          {/* 1. DOCUMENT HEADER: BUSINESS IDENTITY & STATUTORY TITLE     */}
+          {/* ============================================================ */}
+          <div className="border-b-2 border-slate-900 pb-3 mb-3">
+            <div className="flex justify-between items-start gap-4">
+              {/* Left Brand Block */}
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-12 h-12 border border-slate-900 p-1 flex items-center justify-center shrink-0 bg-white">
+                  <img
+                    src="/images/logo-transparent.png"
+                    alt="Logo"
+                    className="w-full h-full object-contain"
+                    onError={(e) => {
+                      const target = e.target as HTMLImageElement;
+                      if (!target.src.includes('logo.png')) {
+                        target.src = '/images/logo.png';
+                      }
+                    }}
+                  />
+                </div>
+                <div className="space-y-0.5">
+                  <h1 className="text-base sm:text-lg font-black text-slate-950 uppercase tracking-tight leading-none">
+                    {shopName}
+                  </h1>
+                  <p className="text-[9px] font-bold text-slate-700 uppercase tracking-wide">
+                    Apple iPhone, iPad & Multi-Brand Smartphone Care &bull; Chip-Level Repair
+                  </p>
+                  <p className="text-[8.5px] text-slate-600 leading-tight max-w-sm">
+                    {shopAddress}
+                  </p>
+                  <div className="text-[8.5px] font-semibold text-slate-800 pt-0.5">
+                    Phone/WhatsApp: <strong>{shopPhone}</strong>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right Statutory Invoice Box */}
+              <div className="text-right shrink-0 border-l border-slate-300 pl-3 space-y-0.5">
+                <div className="text-xs font-black uppercase tracking-wider text-slate-950">
+                  Bill of Supply
+                </div>
+                <div className="text-[7.5px] text-slate-500 font-medium italic">
+                  Composition taxable person, not eligible to collect tax on supplies
+                </div>
+                <div className="pt-1">
+                  <span className="text-[8px] text-slate-500 uppercase tracking-widest block">Invoice No.</span>
+                  <span className="text-sm font-mono font-black text-slate-950">
+                    {invoice.invoiceNumber}
                   </span>
                 </div>
-                <h1 className="text-base sm:text-lg font-black text-slate-950 tracking-tight uppercase leading-tight">
-                  {shopName}
-                </h1>
-                <p className="text-[10px] text-slate-500 font-medium leading-snug max-w-sm">
-                  {shopAddress}
-                </p>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-600 font-semibold pt-0.5">
-                  <span className="flex items-center gap-1 text-slate-900 font-bold">
-                    <Phone className="w-3 h-3 text-slate-500" />
-                    {shopPhone}
-                  </span>
-                  <span className="text-slate-300">&bull;</span>
-                  <span>Contact: {ownerName}</span>
+                <div className="text-[8.5px] font-mono text-slate-600">
+                  Date: <strong>{formatDate(invoice.issuedAt)}</strong> &bull; {new Date(invoice.issuedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </div>
+                <div className="text-[8px] text-slate-600">
+                  Place of Supply: <strong>West Bengal (19)</strong>
                 </div>
               </div>
-            </div>
-
-            {/* Right: Apple Store Invoice Details */}
-            <div className="text-right shrink-0 bg-slate-50/80 px-3 py-2.5 rounded-2xl border border-slate-200/70">
-              <div className="text-[9px] font-black uppercase tracking-widest text-slate-500">
-                Official Tax Invoice
-              </div>
-              <div className="text-base sm:text-lg font-mono font-black text-slate-950 tracking-tight mt-0.5">
-                {invoice.invoiceNumber}
-              </div>
-
-              {/* Status Badge */}
-              <div className="mt-1 flex justify-end">
-                {isPaidInFull ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-900 text-white font-mono text-[9px] font-bold uppercase tracking-wider">
-                    <CheckCircle className="w-2.5 h-2.5 text-emerald-400" />
-                    Paid in Full
-                  </span>
-                ) : isPartial ? (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-mono text-[9px] font-bold uppercase tracking-wider">
-                    <AlertCircle className="w-2.5 h-2.5 text-amber-700" />
-                    Partial Paid
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-900 border border-rose-300 font-mono text-[9px] font-bold uppercase tracking-wider">
-                    <AlertCircle className="w-2.5 h-2.5 text-rose-700" />
-                    Payment Due
-                  </span>
-                )}
-              </div>
-
-              <div className="text-[10px] text-slate-500 font-medium mt-1 font-mono">
-                {formatDateTime(invoice.issuedAt)}
-              </div>
-
-              {invoice.jobNumber && (
-                <div className="text-[10px] text-slate-700 font-mono font-bold mt-0.5">
-                  Job Ref: <span className="text-slate-950">{invoice.jobNumber}</span>
-                </div>
-              )}
             </div>
           </div>
 
-          {/* Customer & Transaction Metadata (Apple Store 2-Column Grid) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50/70 p-3 rounded-2xl border border-slate-200/70 mb-4 text-xs">
+          {/* ============================================================ */}
+          {/* 2. BILLED TO & TRANSACTION DETAILS TABLE                     */}
+          {/* ============================================================ */}
+          <div className="border border-slate-900 mb-3 grid grid-cols-2 divide-x divide-slate-900 text-[9px]">
             {/* Customer Details */}
-            <div className="space-y-0.5">
-              <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block">
-                Billed To (Customer)
+            <div className="p-2 space-y-0.5">
+              <span className="text-[7.5px] font-black uppercase tracking-widest text-slate-500 block">
+                Billed To (Client / Customer):
               </span>
-              <div className="text-xs sm:text-sm font-bold text-slate-950">
+              <div className="text-xs font-bold text-slate-950 truncate">
                 {invoice.customerName}
               </div>
-              {invoice.customerPhone ? (
-                <div className="text-[10px] font-semibold text-slate-600 flex items-center gap-1 font-mono">
-                  <Smartphone className="w-3 h-3 text-slate-400" />
-                  {formatPhoneNumber(invoice.customerPhone)}
+              {invoice.customerPhone && (
+                <div className="font-mono text-slate-700">
+                  Mobile: <strong>{formatPhoneNumber(invoice.customerPhone)}</strong>
                 </div>
-              ) : null}
+              )}
+              {invoice.customerAddress && (
+                <div className="text-slate-600 leading-tight">
+                  Address: {invoice.customerAddress}
+                </div>
+              )}
               {invoice.notes && (
-                <div className="text-[10px] text-slate-500 italic mt-1">
-                  Note: &ldquo;{invoice.notes}&rdquo;
+                <div className="text-[8px] text-slate-500 italic pt-0.5">
+                  Remarks: {invoice.notes}
                 </div>
               )}
             </div>
 
-            {/* Transaction Details */}
-            <div className="sm:text-right space-y-0.5 sm:border-l sm:border-slate-200 sm:pl-3">
-              <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block">
-                Transaction Details
+            {/* Reference & Counter Details */}
+            <div className="p-2 space-y-0.5">
+              <span className="text-[7.5px] font-black uppercase tracking-widest text-slate-500 block">
+                Supply Reference & Terms:
               </span>
-              <div className="text-[11px] text-slate-700">
-                Payment Mode:{' '}
-                <strong className="text-slate-950 uppercase font-mono">
-                  {invoice.paymentMethod || 'Cash'}
-                </strong>
+              <div className="flex justify-between">
+                <span className="text-slate-600">Payment Mode:</span>
+                <span className="font-mono font-bold uppercase text-slate-950">{invoice.paymentMethod || 'Cash'}</span>
               </div>
-              <div className="text-[10px] text-slate-500">
-                Place of Supply: <strong className="text-slate-700">West Bengal (19)</strong>
-              </div>
-              <div className="text-[10px] text-slate-500">
-                Store Specialist: <strong className="text-slate-700">{invoice.createdBy || ownerName}</strong>
+              {invoice.jobNumber && (
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Repair Job Ref:</span>
+                  <span className="font-mono font-bold text-blue-700">{invoice.jobNumber}</span>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <span className="text-slate-600">Payment Status:</span>
+                <span className={`font-mono font-bold uppercase text-[8.5px] ${isPaidInFull ? 'text-emerald-700' : isPartial ? 'text-amber-700' : 'text-rose-700'}`}>
+                  {isPaidInFull ? 'PAID IN FULL' : isPartial ? 'PARTIAL PAYMENT' : 'UDHAR CREDIT'}
+                </span>
               </div>
             </div>
           </div>
 
-          {/* Itemized Table (Apple Store Clean Design) */}
-          <div className="overflow-hidden rounded-2xl border border-slate-200 mb-4">
-            <table className="w-full text-left text-[11px] border-collapse">
+          {/* ============================================================ */}
+          {/* 3. ITEMIZED PARTICULARS TABLE (Ruled Solid Table)            */}
+          {/* ============================================================ */}
+          <div className="border border-slate-900 mb-3 overflow-hidden">
+            <table className="w-full text-left text-[9.5px] border-collapse">
               <thead>
-                <tr className="bg-slate-950 text-white uppercase text-[9px] font-bold tracking-wider">
-                  <th className="py-2 px-3 w-8 text-center font-mono">#</th>
-                  <th className="py-2 px-3">Item & Description</th>
-                  <th className="py-2 px-3 text-center w-20">Category</th>
-                  <th className="py-2 px-3 text-center w-12 font-mono">Qty</th>
-                  <th className="py-2 px-3 text-right w-24 font-mono">Rate (₹)</th>
-                  <th className="py-2 px-3 text-right w-28 font-mono">Amount (₹)</th>
+                <tr className="bg-slate-100 border-b border-slate-900 text-slate-950 uppercase text-[8px] font-black tracking-wider">
+                  <th className="py-1.5 px-2 text-center w-8 border-r border-slate-900 font-mono">Sl.</th>
+                  <th className="py-1.5 px-2.5 border-r border-slate-900">Description of Goods / Services</th>
+                  <th className="py-1.5 px-2 text-center w-16 border-r border-slate-900">HSN/SAC</th>
+                  <th className="py-1.5 px-2 text-center w-10 border-r border-slate-900 font-mono">Qty</th>
+                  <th className="py-1.5 px-2.5 text-right w-20 border-r border-slate-900 font-mono">Rate (₹)</th>
+                  <th className="py-1.5 px-2.5 text-right w-24 font-mono">Amount (₹)</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-150">
+              <tbody className="divide-y divide-slate-300">
                 {invoice.items.map((item, index) => (
-                  <tr key={item.id} className={index % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
-                    <td className="py-2 px-3 text-center text-slate-400 font-mono text-[10px]">
-                      {String(index + 1).padStart(2, '0')}
+                  <tr key={item.id} className="hover:bg-slate-50/50">
+                    <td className="py-1.5 px-2 text-center text-slate-500 font-mono text-[8.5px] border-r border-slate-300">
+                      {index + 1}
                     </td>
-                    <td className="py-2 px-3">
-                      <div className="font-bold text-slate-950 text-[11px]">{item.description}</div>
-                      <div className="text-[9px] text-slate-500 mt-0.5">
-                        {item.type === 'labour'
-                          ? 'Certified Workshop Diagnostic & Repair Service'
-                          : item.type === 'part'
-                          ? 'Genuine Grade Hardware Component'
-                          : 'Original Grade Mobile Accessory'}
+                    <td className="py-1.5 px-2.5 border-r border-slate-300">
+                      <div className="font-bold text-slate-950 text-[9.5px] leading-tight">
+                        {item.description}
                       </div>
+                      {(item as any).imei ? (
+                        <div className="font-mono text-[8px] font-bold text-slate-700 mt-0.5">
+                          IMEI / S/N: {(item as any).imei}
+                        </div>
+                      ) : (
+                        <div className="text-[7.5px] text-slate-500">
+                          {item.type === 'labour'
+                            ? 'Diagnostic & Component-Level Workshop Service'
+                            : item.type === 'part'
+                            ? 'Tested Hardware Component'
+                            : 'Standard Mobile Accessory'}
+                        </div>
+                      )}
                     </td>
-                    <td className="py-2 px-3 text-center">
-                      <span className="px-2 py-0.5 rounded-full text-[9px] font-semibold uppercase bg-slate-100 text-slate-700 border border-slate-200/80">
-                        {item.type}
-                      </span>
+                    <td className="py-1.5 px-2 text-center text-slate-600 font-mono text-[8.5px] border-r border-slate-300">
+                      {item.hsnCode || (item.type === 'labour' ? '9987' : '8517')}
                     </td>
-                    <td className="py-2 px-3 text-center font-mono font-bold text-slate-900">
+                    <td className="py-1.5 px-2 text-center font-mono font-bold text-slate-900 border-r border-slate-300">
                       {item.quantity}
                     </td>
-                    <td className="py-2 px-3 text-right font-mono text-slate-700">
+                    <td className="py-1.5 px-2.5 text-right font-mono text-slate-700 border-r border-slate-300">
                       {formatPaiseToINR(item.unitPricePaise)}
                     </td>
-                    <td className="py-2 px-3 text-right font-mono font-bold text-slate-950">
+                    <td className="py-1.5 px-2.5 text-right font-mono font-bold text-slate-950">
                       {formatPaiseToINR(item.totalPaise)}
                     </td>
                   </tr>
@@ -450,32 +451,33 @@ ${invoice.discountPaise > 0 ? `*Discount Applied:* -${formatPaiseToINR(invoice.d
             </table>
           </div>
 
-          {/* Bottom Financials & UPI Verification Section */}
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-start mb-4">
-            {/* Left: Authentic Instant UPI Verification QR Box */}
-            <div className="sm:col-span-5 bg-slate-50/80 p-3 rounded-2xl border border-slate-200 flex items-center gap-3">
-              <img
-                src={qrCodeImgSrc}
-                alt="UPI Payment QR"
-                className="w-16 h-16 object-contain rounded-xl bg-white p-1 border border-slate-200/90 shrink-0 shadow-2xs"
-              />
-              <div className="space-y-0.5">
-                <div className="text-[9px] font-bold text-slate-400 uppercase tracking-widest flex items-center gap-1">
-                  <QrCode className="w-3 h-3 text-slate-600" />
-                  Instant UPI Pay & Verify
-                </div>
-                <div className="text-[10px] font-bold text-slate-900 leading-tight">
-                  Google Pay &bull; PhonePe &bull; Paytm &bull; BHIM
-                </div>
-                <p className="text-[9px] text-slate-600 font-mono font-bold break-all pt-0.5">
-                  {upiPayee}
+          {/* ============================================================ */}
+          {/* 4. TOTALS, SETTLEMENT & TAX SUMMARY SECTION                  */}
+          {/* ============================================================ */}
+          <div className="border border-slate-900 mb-3 grid grid-cols-12 divide-x divide-slate-900">
+            {/* Left Box: Amount in Words, Bank/UPI & Terms */}
+            <div className="col-span-6 sm:col-span-7 p-2.5 space-y-2 flex flex-col justify-between">
+              <div>
+                <span className="text-[7.5px] font-bold text-slate-500 uppercase tracking-widest block">
+                  Amount Chargeable (in words):
+                </span>
+                <p className="text-[9px] font-bold text-slate-900 italic leading-snug">
+                  {paiseToWordsINR(invoice.totalPaise)}
                 </p>
+              </div>
+
+              {/* Standard Terms */}
+              <div className="pt-2 border-t border-slate-200 text-[7.5px] text-slate-600 leading-tight space-y-0.5">
+                <strong className="text-slate-800 uppercase tracking-wider text-[7px] block">Terms & Conditions of Supply:</strong>
+                <div>&bull; 30 days testing warranty on replacement screens & batteries unless specified.</div>
+                <div>&bull; Physical damage, water/liquid logging, or third-party tampering voids all warranty.</div>
+                <div>&bull; Goods once sold are subject to standard exchange policy with this original bill.</div>
               </div>
             </div>
 
-            {/* Right: Apple Store Financials Breakdown */}
-            <div className="sm:col-span-7 bg-white p-3 rounded-2xl border border-slate-200 space-y-1.5 text-xs">
-              <div className="flex justify-between text-slate-600 text-[11px]">
+            {/* Right Box: Financial Breakdown */}
+            <div className="col-span-6 sm:col-span-5 p-2.5 space-y-1.5 text-[9.5px]">
+              <div className="flex justify-between text-slate-600">
                 <span>Subtotal:</span>
                 <span className="font-mono font-semibold text-slate-900">
                   {formatPaiseToINR(invoice.subtotalPaise)}
@@ -483,44 +485,37 @@ ${invoice.discountPaise > 0 ? `*Discount Applied:* -${formatPaiseToINR(invoice.d
               </div>
 
               {invoice.discountPaise > 0 && (
-                <div className="flex justify-between text-emerald-700 font-medium text-[11px]">
-                  <span>Discount Applied:</span>
-                  <span className="font-mono font-bold">-{formatPaiseToINR(invoice.discountPaise)}</span>
+                <div className="flex justify-between text-rose-700 font-semibold">
+                  <span>Discount:</span>
+                  <span className="font-mono">-{formatPaiseToINR(invoice.discountPaise)}</span>
                 </div>
               )}
 
-              {invoice.taxPaise > 0 ? (
-                <div className="flex justify-between text-slate-600 text-[11px]">
-                  <span>GST / Tax:</span>
-                  <span className="font-mono font-semibold text-slate-900">
-                    {formatPaiseToINR(invoice.taxPaise)}
-                  </span>
-                </div>
-              ) : (
-                <div className="flex justify-between text-slate-400 text-[10px]">
-                  <span>Tax Breakdown:</span>
-                  <span className="font-mono">Nil GST / Composition</span>
-                </div>
-              )}
-
-              {/* Net Payable Banner */}
-              <div className="flex justify-between py-1.5 text-sm sm:text-base font-black text-slate-950 border-t border-b border-slate-950 mt-1">
-                <span>Total Amount:</span>
-                <span className="font-mono">{formatPaiseToINR(invoice.totalPaise)}</span>
+              <div className="flex justify-between text-slate-500 text-[8.5px]">
+                <span>Tax (Composition 0%):</span>
+                <span className="font-mono">₹0.00</span>
               </div>
 
-              <div className="flex justify-between text-[11px] text-slate-700 pt-0.5">
+              {/* Prominent Total Ruled Box */}
+              <div className="border-t-2 border-b-2 border-slate-900 py-1.5 my-1 flex justify-between items-center">
+                <span className="text-xs font-black uppercase text-slate-950">Grand Total:</span>
+                <span className="text-sm font-mono font-black text-slate-950">
+                  {formatPaiseToINR(invoice.totalPaise)}
+                </span>
+              </div>
+
+              <div className="flex justify-between text-slate-700 text-[9px]">
                 <span>Amount Paid:</span>
-                <span className="font-mono font-bold text-slate-900">
+                <span className="font-mono font-bold text-slate-950">
                   {formatPaiseToINR(invoice.amountPaidPaise)}
                 </span>
               </div>
 
-              <div className="flex justify-between text-[11px] font-bold bg-slate-100 px-2.5 py-1 rounded-xl">
+              <div className="flex justify-between text-[9px] font-bold pt-0.5 border-t border-slate-200">
                 <span>Balance Due:</span>
                 <span
                   className={`font-mono font-black ${
-                    invoice.balanceDuePaise > 0 ? 'text-rose-600' : 'text-emerald-700'
+                    invoice.balanceDuePaise > 0 ? 'text-rose-700' : 'text-emerald-700'
                   }`}
                 >
                   {formatPaiseToINR(invoice.balanceDuePaise)}
@@ -529,60 +524,43 @@ ${invoice.discountPaise > 0 ? `*Discount Applied:* -${formatPaiseToINR(invoice.d
             </div>
           </div>
 
-          {/* AppleCare-Style Limited Warranty & Service Terms */}
-          <div className="bg-slate-50/90 border border-slate-200/80 rounded-2xl p-2.5 text-[9px] text-slate-600 leading-snug mb-4 flex items-start gap-2.5">
-            <ShieldCheck className="w-4 h-4 text-slate-900 shrink-0 mt-0.5" />
-            <div className="space-y-0.5">
-              <span className="font-bold text-slate-900 uppercase tracking-wider block">
-                Warranty & Store Terms of Service:
+          {/* ============================================================ */}
+          {/* 5. SIGNATURE & AUTHENTIC RUBBER STAMP FOOTER                 */}
+          {/* ============================================================ */}
+          <div className="pt-2 flex justify-between items-end text-[9px]">
+            {/* Customer Signature Block */}
+            <div className="w-40 text-left">
+              <div className="h-10 border-b border-dashed border-slate-400 mb-1 flex items-end">
+                {/* Physical customer signature line */}
+              </div>
+              <span className="text-[8px] font-bold text-slate-800 uppercase tracking-wider block">
+                Customer Signature
               </span>
-              <p>
-                <strong>1. Testing Warranty:</strong> 30 days testing warranty applies to eligible replacement displays and batteries. &bull;{' '}
-                <strong>2. Counter Exchange:</strong> Boxed accessories carry 7 days exchange window with original invoice and packaging. &bull;{' '}
-                <strong>3. Warranty Exclusions:</strong> Physical breakage, post-service liquid contact, or unauthorized third-party tampering voids all warranties.
-              </p>
-            </div>
-          </div>
-
-          {/* Footer & Authorized Signatory Block */}
-          <div className="flex justify-between items-end pt-3 border-t border-slate-200 text-[10px]">
-            {/* Left: Barcode Visual & Thank You */}
-            <div className="space-y-1">
-              {/* Simulated Authentic Barcode */}
-              <div className="flex items-center gap-0.5 py-0.5">
-                <div className="w-1 h-3.5 bg-slate-900" />
-                <div className="w-0.5 h-3.5 bg-slate-900" />
-                <div className="w-1.5 h-3.5 bg-slate-900" />
-                <div className="w-0.5 h-3.5 bg-slate-900" />
-                <div className="w-2 h-3.5 bg-slate-900" />
-                <div className="w-1 h-3.5 bg-slate-900" />
-                <div className="w-0.5 h-3.5 bg-slate-900" />
-                <div className="w-1.5 h-3.5 bg-slate-900" />
-                <div className="w-1 h-3.5 bg-slate-900" />
-                <div className="w-0.5 h-3.5 bg-slate-900" />
-                <div className="w-2 h-3.5 bg-slate-900" />
-                <div className="w-1 h-3.5 bg-slate-900" />
-                <div className="w-0.5 h-3.5 bg-slate-900" />
-                <div className="w-1.5 h-3.5 bg-slate-900" />
-              </div>
-              <div className="font-mono text-[9px] text-slate-400">
-                REF: {invoice.invoiceNumber} &bull; SECURE VERIFIED BILL
-              </div>
-              <div className="text-[9px] text-slate-500 font-medium">
-                Thank you for choosing {shopName}! For enquiries: WhatsApp {shopPhone}
-              </div>
+              <span className="text-[7.5px] text-slate-400 block">
+                Received in Good Working Condition
+              </span>
             </div>
 
-            {/* Right: Signature & Stamp */}
-            <div className="text-center w-40">
-              <div className="h-8 border-b border-dashed border-slate-300 mb-1 flex items-end justify-center">
-                <span className="text-[10px] text-slate-500 italic font-mono font-medium">{ownerName}</span>
-              </div>
-              <span className="text-[9px] font-bold text-slate-900 uppercase tracking-widest block">
-                Authorized Signatory
+            {/* Authorised Signatory with Official Rubber Stamp */}
+            <div className="w-64 text-right flex flex-col items-end">
+              <span className="text-[9px] font-black text-slate-950 uppercase tracking-tight block">
+                For MOBILE REPAIRING HOUSE
               </span>
-              <span className="text-[8px] text-slate-400 block font-mono">
-                {shopName}
+
+              {/* Official Rubber Stamp Image provided by User */}
+              <div className="relative my-0.5 pr-2 select-none pointer-events-none">
+                <img
+                  src="/images/shop-rubber-stamp.png"
+                  alt="Mobile Repairing House Proprietor Stamp"
+                  className="h-14 sm:h-16 w-auto object-contain filter drop-shadow-xs transform -rotate-1"
+                  style={{ mixBlendMode: 'multiply' }}
+                  loading="eager"
+                />
+              </div>
+
+              <div className="w-44 border-b border-slate-900 mb-1"></div>
+              <span className="text-[8.5px] font-black text-slate-950 uppercase tracking-widest block">
+                Authorised Signatory
               </span>
             </div>
           </div>

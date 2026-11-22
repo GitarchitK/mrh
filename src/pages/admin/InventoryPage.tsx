@@ -31,6 +31,7 @@ import { SUPPORTED_VOICE_LANGUAGES } from '../../services/speechService';
 import { Button } from '../../components/ui/Button';
 import { Input, Select, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
+import { BatchSerialIntakeModal } from '../../components/inventory/BatchSerialIntakeModal';
 import { useAuth } from '../../context/AuthContext';
 import { formatPaiseToINR, rupeesToPaise } from '../../lib/money';
 import { formatDate, formatDateTime } from '../../lib/utils';
@@ -81,6 +82,8 @@ export const InventoryPage: React.FC = () => {
   // Modals
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [adjustModalOpen, setAdjustModalOpen] = useState(false);
+  const [batchIntakeModalOpen, setBatchIntakeModalOpen] = useState(false);
+  const [selectedBatchProduct, setSelectedBatchProduct] = useState<InventoryProduct | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<InventoryProduct | null>(null);
 
   // Edit & Delete State (Owner Controls)
@@ -344,7 +347,19 @@ export const InventoryPage: React.FC = () => {
             Track replacement displays, batteries, charging ports, accessories, and serialized parts.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            className="border-slate-300 hover:border-brand-orange text-brand-navy"
+            leftIcon={<Barcode className="w-3.5 h-3.5 text-brand-orange" />}
+            onClick={() => {
+              setSelectedBatchProduct(null);
+              setBatchIntakeModalOpen(true);
+            }}
+          >
+            <span>Batch Ingest Serials</span>
+          </Button>
           <Button
             size="sm"
             variant="outline"
@@ -492,6 +507,20 @@ export const InventoryPage: React.FC = () => {
                         {prod.quantityAvailable}
                       </span>
                     </div>
+
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-xs text-brand-navy border-slate-300 hover:border-brand-orange"
+                      leftIcon={<Barcode className="w-3.5 h-3.5 text-brand-orange" />}
+                      onClick={() => {
+                        setSelectedBatchProduct(prod);
+                        setBatchIntakeModalOpen(true);
+                      }}
+                      title="Batch Ingest Serial Numbers (Barcode Gun / Multi-Line Paste)"
+                    >
+                      + Serials
+                    </Button>
 
                     <Button
                       size="sm"
@@ -860,6 +889,22 @@ export const InventoryPage: React.FC = () => {
           </form>
         </Modal>
       )}
+
+      {/* Batch Serial Ingestion Modal (USB Barcode Gun & Multi-Line Paste) */}
+      <BatchSerialIntakeModal
+        isOpen={batchIntakeModalOpen}
+        onClose={() => {
+          setBatchIntakeModalOpen(false);
+          setSelectedBatchProduct(null);
+        }}
+        products={products}
+        preselectedProduct={selectedBatchProduct}
+        onSuccess={() => {
+          setSuccessToast('Batch serialized units successfully ingested into inventory!');
+          loadData();
+          setTimeout(() => setSuccessToast(''), 4000);
+        }}
+      />
     </div>
   );
 };

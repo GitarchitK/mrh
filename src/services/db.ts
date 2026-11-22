@@ -11,6 +11,8 @@ import {
   Payment,
   InventoryProduct,
   InventoryMovement,
+  SerializedUnit,
+  Supplier,
   Warranty,
   PublicTrackingResponse,
   RepairStatus,
@@ -21,6 +23,8 @@ import {
   DEFAULT_BUSINESS_SETTINGS,
   INITIAL_SERVICES,
   INITIAL_ACCESSORIES,
+  INITIAL_INVENTORY,
+  INITIAL_SERIALIZED_UNITS,
 } from './defaultData';
 import {
   generateJobNumber,
@@ -45,6 +49,8 @@ const KEYS = {
   PAYMENTS: `${STORAGE_PREFIX}payments`,
   INVENTORY: `${STORAGE_PREFIX}inventory`,
   INVENTORY_MOVEMENTS: `${STORAGE_PREFIX}inventory_movements`,
+  SERIALIZED_UNITS: `${STORAGE_PREFIX}serialized_units`,
+  SUPPLIERS: `${STORAGE_PREFIX}suppliers`,
   WARRANTIES: `${STORAGE_PREFIX}warranties`,
 };
 
@@ -485,15 +491,6 @@ export async function updateRepairStatus(
   jobs[idx] = { ...jobs[idx], ...updates };
   writeLocal(KEYS.REPAIRS, jobs);
 
-  await addRepairJobEvent({
-    repairJobId: jobId,
-    status: newStatus,
-    timestamp: now,
-    actorId: actor.id,
-    actorName: actor.name,
-    note: note || `Status changed to ${newStatus.replace('_', ' ').toUpperCase()}`,
-  });
-
   try {
     await apiRequest(`/repairs/${jobId}`, {
       method: 'PUT',
@@ -505,7 +502,8 @@ export async function updateRepairStatus(
       }),
     });
   } catch (err) {
-    console.warn('Error updating status in API:', err);
+    console.error('Error updating status in API:', err);
+    throw err;
   }
 }
 
@@ -601,7 +599,8 @@ export async function saveEstimate(estimate: Estimate): Promise<void> {
       body: JSON.stringify(estimate),
     });
   } catch (err) {
-    console.warn('Error saving estimate via API:', err);
+    console.error('Error saving estimate via API:', err);
+    throw err;
   }
 }
 
@@ -637,7 +636,8 @@ export async function saveInvoice(invoice: Invoice): Promise<void> {
       body: JSON.stringify(invoice),
     });
   } catch (err) {
-    console.warn('Error saving invoice via API:', err);
+    console.error('Error saving invoice via API:', err);
+    throw err;
   }
 }
 
@@ -665,7 +665,8 @@ export async function recordPayment(payment: Payment): Promise<void> {
       body: JSON.stringify(payment),
     });
   } catch (err) {
-    console.warn('Error recording payment via API:', err);
+    console.error('Error recording payment via API:', err);
+    throw err;
   }
 }
 
@@ -675,7 +676,7 @@ export async function recordPayment(payment: Payment): Promise<void> {
 export async function getInventoryProducts(): Promise<InventoryProduct[]> {
   try {
     const list = await apiRequest<InventoryProduct[]>('/inventory');
-    if (Array.isArray(list) && list.length > 0) {
+    if (Array.isArray(list)) {
       writeLocal(KEYS.INVENTORY, list);
       return list;
     }
@@ -685,54 +686,57 @@ export async function getInventoryProducts(): Promise<InventoryProduct[]> {
   return readLocal<InventoryProduct[]>(KEYS.INVENTORY, []);
 }
 
-export async function saveInventoryProduct(product: InventoryProduct): Promise<void> {
+export async function saveInventoryProduct(product: InventoryProduct): Promise<InventoryProduct> {
+  let saved: InventoryProduct = product;
   const list = await getInventoryProducts();
   const idx = list.findIndex(p => p.id === product.id);
   const isExisting = idx >= 0;
-  if (isExisting) {
-    list[idx] = product;
-  } else {
-    list.unshift(product);
-  }
-  writeLocal(KEYS.INVENTORY, list);
 
   try {
     if (isExisting) {
-      await apiRequest(`/inventory/${product.id}`, {
+      saved = await apiRequest<InventoryProduct>(`/inventory/${product.id}`, {
         method: 'PUT',
         body: JSON.stringify(product),
       });
     } else {
-      await apiRequest('/inventory', {
+      saved = await apiRequest<InventoryProduct>('/inventory', {
         method: 'POST',
         body: JSON.stringify(product),
       });
     }
   } catch (err) {
-    console.warn('Error saving inventory product via API:', err);
+    console.error('Error saving inventory product via API:', err);
+    throw err;
   }
+
+  if (isExisting && idx >= 0) {
+    list[idx] = saved;
+  } else {
+    list.unshift(saved);
+  }
+  writeLocal(KEYS.INVENTORY, list);
+  return saved;
 }
 
 export async function updateInventoryProduct(
   id: string,
   updates: Partial<InventoryProduct>
-): Promise<InventoryProduct | null> {
-  const list = await getInventoryProducts();
-  const idx = list.findIndex(p => p.id === id);
-  if (idx >= 0) {
-    list[idx] = { ...list[idx], ...updates, updatedAt: new Date().toISOString() };
-    writeLocal(KEYS.INVENTORY, list);
-  }
-
+): Promise<InventoryProduct> {
   try {
     const res = await apiRequest<InventoryProduct>(`/inventory/${id}`, {
       method: 'PUT',
       body: JSON.stringify(updates),
     });
+    const list = await getInventoryProducts();
+    const idx = list.findIndex(p => p.id === id);
+    if (idx >= 0) {
+      list[idx] = { ...list[idx], ...res };
+      writeLocal(KEYS.INVENTORY, list);
+    }
     return res;
   } catch (err) {
-    console.warn('Error updating inventory product via API:', err);
-    return null;
+    console.error('Error updating inventory product via API:', err);
+    throw err;
   }
 }
 
@@ -790,6 +794,88 @@ export async function getInventoryMovements(): Promise<InventoryMovement[]> {
 }
 
 // -------------------------------------------------------------
+// 10B. SERIALIZED UNITS (Handsets & IMEI Tracking)
+// -------------------------------------------------------------
+export async function getSerializedUnits(status?: string): Promise<SerializedUnit[]> {
+  try {
+    const query = status ? `?status=${encodeURIComponent(status)}` : '';
+    const list = await apiRequest<SerializedUnit[]>(`/inventory/serialized${query}`);
+    if (Array.isArray(list)) {
+      writeLocal(KEYS.SERIALIZED_UNITS, list);
+      return list;
+    }
+  } catch (err) {
+    console.warn('Error fetching serialized units from API:', err);
+  }
+  const local = readLocal<SerializedUnit[]>(KEYS.SERIALIZED_UNITS, []);
+  // Purge any legacy mock serialized units from previous local storage cache
+  const clean = local.filter(
+    (u) =>
+      !u.id.startsWith('unit_ip12_') &&
+      !u.id.startsWith('unit_rlm8pro_') &&
+      !u.id.startsWith('unit_rdm_') &&
+      !u.id.startsWith('unit_sample_') &&
+      !u.id.startsWith('unit_boat_')
+  );
+  if (clean.length !== local.length) {
+    writeLocal(KEYS.SERIALIZED_UNITS, clean);
+  }
+  return status ? clean.filter((u) => u.status === status) : clean;
+}
+
+export async function saveSerializedUnit(unit: Partial<SerializedUnit>): Promise<SerializedUnit | null> {
+  try {
+    return await apiRequest<SerializedUnit>('/inventory/serialized', {
+      method: 'POST',
+      body: JSON.stringify(unit),
+    });
+  } catch (err) {
+    console.warn('Error saving serialized unit via API:', err);
+    return null;
+  }
+}
+
+export async function batchIngestSerializedUnits(data: {
+  productId: string;
+  serialNumbers: string[];
+  supplierId?: string;
+  purchaseReference?: string;
+  costPaise?: number;
+  sellingPricePaise?: number;
+  notes?: string;
+}): Promise<{ success: boolean; count: number; units: SerializedUnit[] }> {
+  try {
+    const res = await apiRequest<{ success: boolean; count: number; units: SerializedUnit[] }>(
+      '/inventory/serialized/batch',
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    );
+    return res;
+  } catch (err) {
+    console.warn('API batch intake failed:', err);
+    throw err;
+  }
+}
+
+// -------------------------------------------------------------
+// 10C. SUPPLIERS & DISTRIBUTORS
+// -------------------------------------------------------------
+export async function getSuppliers(): Promise<Supplier[]> {
+  try {
+    const list = await apiRequest<Supplier[]>('/suppliers');
+    if (Array.isArray(list)) {
+      writeLocal(KEYS.SUPPLIERS, list);
+      return list;
+    }
+  } catch (err) {
+    console.warn('Error fetching suppliers from API:', err);
+  }
+  return readLocal<Supplier[]>(KEYS.SUPPLIERS, []);
+}
+
+// -------------------------------------------------------------
 // 11. WARRANTIES
 // -------------------------------------------------------------
 export async function getWarranties(): Promise<Warranty[]> {
@@ -821,7 +907,8 @@ export async function saveWarranty(warranty: Warranty): Promise<void> {
       body: JSON.stringify(warranty),
     });
   } catch (err) {
-    console.warn('Error saving warranty via API:', err);
+    console.error('Error saving warranty via API:', err);
+    throw err;
   }
 }
 
