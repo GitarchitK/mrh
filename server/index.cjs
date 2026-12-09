@@ -1040,8 +1040,8 @@ app.post('/api/repairs', async (req, res) => {
       j.inspectionNotes || null, j.conditionAtIntake || null, j.accessoriesReceived || null, j.devicePasscodeOrPattern || null,
       j.status || 'received', j.priority || 'normal', j.assignedTechnicianId || null, j.assignedTechnicianName || null,
       j.expectedCompletionAt ? new Date(j.expectedCompletionAt) : null, j.internalNotes || null, trackingToken, j.createdBy || 'system',
-      j.estimatedCostPaise ? Number(j.estimatedCostPaise) : null,
-      j.advancePaidPaise ? Number(j.advancePaidPaise) : null
+      j.estimatedCostPaise !== undefined && j.estimatedCostPaise !== null ? Number(j.estimatedCostPaise) : null,
+      j.advancePaidPaise !== undefined && j.advancePaidPaise !== null ? Number(j.advancePaidPaise) : null
     ]);
 
     // Record initial event
@@ -1102,8 +1102,8 @@ app.put('/api/repairs/:id', async (req, res) => {
       j.reportedProblem || null,
       j.conditionAtIntake || null,
       j.accessoriesReceived || null,
-      j.estimatedCostPaise ? Number(j.estimatedCostPaise) : null,
-      j.advancePaidPaise ? Number(j.advancePaidPaise) : null
+      j.estimatedCostPaise !== undefined && j.estimatedCostPaise !== null ? Number(j.estimatedCostPaise) : null,
+      j.advancePaidPaise !== undefined && j.advancePaidPaise !== null ? Number(j.advancePaidPaise) : null
     ]);
 
     // If status changed, record event
@@ -1222,7 +1222,7 @@ app.get('/api/estimates', async (req, res) => {
 
 app.get('/api/estimates/:id', async (req, res) => {
   try {
-    const result = await pool.query('SELECT * FROM mrh_estimates WHERE id = $1;', [req.params.id]);
+    const result = await pool.query('SELECT * FROM mrh_estimates WHERE id = $1 OR approval_token = $1;', [req.params.id]);
     if (result.rows.length === 0) return res.status(404).json({ error: 'Estimate not found' });
     res.json(mapEstimate(result.rows[0]));
   } catch (err) {
@@ -1273,7 +1273,17 @@ app.post('/api/estimates', async (req, res) => {
 
     // Link to repair job
     if (e.repairJobId) {
-      await pool.query('UPDATE mrh_repairs SET estimate_id = $1, status = \'estimate_sent\' WHERE id = $2;', [id, e.repairJobId]);
+      if (e.status === 'draft') {
+        await pool.query(
+          'UPDATE mrh_repairs SET estimate_id = $1, estimated_cost_paise = COALESCE(NULLIF($2, 0), estimated_cost_paise), updated_at = NOW() WHERE id = $3;',
+          [id, Number(e.totalPaise || 0), e.repairJobId]
+        );
+      } else {
+        await pool.query(
+          "UPDATE mrh_repairs SET estimate_id = $1, status = CASE WHEN status IN ('received', 'diagnosing', 'estimate_sent', 'awaiting_approval') THEN 'estimate_sent' ELSE status END, estimated_cost_paise = COALESCE(NULLIF($2, 0), estimated_cost_paise), updated_at = NOW() WHERE id = $3;",
+          [id, Number(e.totalPaise || 0), e.repairJobId]
+        );
+      }
     }
 
     res.status(201).json(mapEstimate(result.rows[0]));

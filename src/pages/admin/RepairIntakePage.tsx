@@ -14,15 +14,18 @@ import {
   AlertCircle,
   Sparkles,
   Mic,
+  FileText,
+  Trash2,
 } from 'lucide-react';
 import {
   getCustomers,
   createOrUpdateCustomer,
   createRepairJob,
+  saveEstimate,
   getBusinessSettings,
   getStaffUsers,
 } from '../../services/db';
-import { Customer, DeviceType, RepairPriority, RepairJob, BusinessSettings, StaffUser } from '../../types';
+import { Customer, DeviceType, RepairPriority, RepairJob, Estimate, EstimateLineItem, BusinessSettings, StaffUser } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { useVoice } from '../../context/VoiceContext';
 import { SUPPORTED_VOICE_LANGUAGES } from '../../services/speechService';
@@ -30,6 +33,8 @@ import { Button } from '../../components/ui/Button';
 import { Input, Textarea, Select } from '../../components/ui/Input';
 import { IntakeSheetPrint } from '../../components/print/IntakeSheetPrint';
 import { isValidIndianPhone, normalizePhoneNumber } from '../../lib/utils';
+import { formatPaiseToINR, rupeesToPaise, calculateTotalsPaise } from '../../lib/money';
+import { generateEstimateNumber, generateTrackingToken } from '../../lib/reference';
 import { triggerConfetti } from '../../lib/confetti';
 import { fadeInUp, staggerContainer } from '../../lib/animations';
 
@@ -79,8 +84,19 @@ export const RepairIntakePage: React.FC = () => {
   const [expectedCompletionAt, setExpectedCompletionAt] = useState('');
   const [staffList, setStaffList] = useState<StaffUser[]>([]);
 
+  // Estimate to Customer Fields
+  const [estimatedCostRupees, setEstimatedCostRupees] = useState('');
+  const [advancePaidRupees, setAdvancePaidRupees] = useState('');
+  const [includeFormalEstimate, setIncludeFormalEstimate] = useState(false);
+  const [estimateDiscountRupees, setEstimateDiscountRupees] = useState('0');
+  const [estimateNotes, setEstimateNotes] = useState('');
+  const [estimateItems, setEstimateItems] = useState<
+    { id: string; description: string; type: 'part' | 'labour'; quantity: number; unitPriceRupees: string }[]
+  >([{ id: '1', description: '', type: 'part', quantity: 1, unitPriceRupees: '' }]);
+
   // Completed Intake Result
   const [createdJob, setCreatedJob] = useState<RepairJob | null>(null);
+  const [createdEstimate, setCreatedEstimate] = useState<Estimate | null>(null);
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [businessSettings, setBusinessSettings] = useState<BusinessSettings | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -133,6 +149,8 @@ export const RepairIntakePage: React.FC = () => {
       if (data.accessoriesReceived) setAccessoriesReceived(data.accessoriesReceived);
       if (data.devicePasscodeOrPattern) setDevicePasscodeOrPattern(data.devicePasscodeOrPattern);
       if (data.priority) setPriority(data.priority);
+      if (data.estimatedCostRupees) setEstimatedCostRupees(data.estimatedCostRupees);
+      if (data.advancePaidRupees) setAdvancePaidRupees(data.advancePaidRupees);
     });
     return unregister;
   }, [registerJobsheetHandler]);
@@ -146,6 +164,54 @@ export const RepairIntakePage: React.FC = () => {
     setCustAddress(customer.address || '');
     setIsNewCustomer(false);
     setCustomerSearch('');
+  };
+
+  const estimateSubtotalPaise = estimateItems.reduce((acc, item) => {
+    return acc + rupeesToPaise(item.unitPriceRupees || 0) * Math.max(1, item.quantity);
+  }, 0);
+  const estimateDiscountPaise = rupeesToPaise(estimateDiscountRupees || 0);
+  const { totalPaise: formalEstimateTotalPaise } = calculateTotalsPaise(estimateSubtotalPaise, estimateDiscountPaise);
+
+  const effectiveEstimatedCostPaise = includeFormalEstimate
+    ? formalEstimateTotalPaise || rupeesToPaise(estimatedCostRupees || 0)
+    : rupeesToPaise(estimatedCostRupees || 0);
+  const advancePaise = rupeesToPaise(advancePaidRupees || 0);
+  const estimatedBalancePaise = Math.max(0, effectiveEstimatedCostPaise - advancePaise);
+
+  const handleToggleFormalEstimate = (checked: boolean) => {
+    setIncludeFormalEstimate(checked);
+    if (checked) {
+      const hasAnyValue = estimateItems.some((it) => it.description.trim() || Number(it.unitPriceRupees) > 0);
+      if (!hasAnyValue) {
+        const defaultDesc = [brand.trim(), model.trim(), reportedProblem.trim()].filter(Boolean).join(' - ') || 'Repair Service';
+        setEstimateItems([
+          {
+            id: String(Date.now()),
+            description: defaultDesc,
+            type: 'labour',
+            quantity: 1,
+            unitPriceRupees: estimatedCostRupees || '',
+          },
+        ]);
+      }
+    }
+  };
+
+  const handleAddEstimateItem = () => {
+    setEstimateItems((prev) => [
+      ...prev,
+      { id: String(Date.now()), description: '', type: 'part', quantity: 1, unitPriceRupees: '' },
+    ]);
+  };
+
+  const handleRemoveEstimateItem = (idx: number) => {
+    if (estimateItems.length > 1) {
+      setEstimateItems((prev) => prev.filter((_, i) => i !== idx));
+    }
+  };
+
+  const handleEstimateItemChange = (idx: number, field: string, value: string | number) => {
+    setEstimateItems((prev) => prev.map((item, i) => (i === idx ? { ...item, [field]: value } : item)));
   };
 
   const validate = (): boolean => {
@@ -209,13 +275,79 @@ export const RepairIntakePage: React.FC = () => {
           staffList.find((s) => s.displayName === assignedTechnician)?.uid ||
           (assignedTechnician === 'Debasish' ? 'owner_debasish' : 'tech_counter'),
         assignedTechnicianName: assignedTechnician,
+        estimatedCostPaise: effectiveEstimatedCostPaise > 0 ? effectiveEstimatedCostPaise : undefined,
+        advancePaidPaise: advancePaise > 0 ? advancePaise : undefined,
         expectedCompletionAt: expectedCompletionAt || undefined,
         createdBy: currentUser?.uid || 'owner_debasish',
         createdByName: currentUser?.displayName || 'Debasish',
       });
 
+      let issuedEstimate: Estimate | null = null;
+      if (includeFormalEstimate && effectiveEstimatedCostPaise > 0) {
+        const hasLineAmounts = estimateSubtotalPaise > 0;
+        const lineItems: EstimateLineItem[] = hasLineAmounts
+          ? estimateItems
+              .filter((item) => item.description.trim() || rupeesToPaise(item.unitPriceRupees || 0) > 0)
+              .map((item) => {
+                const uPricePaise = rupeesToPaise(item.unitPriceRupees || 0);
+                const qty = Math.max(1, item.quantity);
+                return {
+                  id: item.id,
+                  description: item.description.trim() || 'Repair Service',
+                  type: item.type,
+                  quantity: qty,
+                  unitPricePaise: uPricePaise,
+                  totalPaise: uPricePaise * qty,
+                };
+              })
+          : [
+              {
+                id: '1',
+                description: `${brand.trim()} ${model.trim()} - ${reportedProblem.trim()}`,
+                type: 'labour',
+                quantity: 1,
+                unitPricePaise: effectiveEstimatedCostPaise,
+                totalPaise: effectiveEstimatedCostPaise,
+              },
+            ];
+
+        const estSubtotal = lineItems.reduce((acc, it) => acc + it.totalPaise, 0);
+        const estDiscount = hasLineAmounts ? estimateDiscountPaise : 0;
+        const { totalPaise: estTotal } = calculateTotalsPaise(estSubtotal, estDiscount);
+        const now = new Date().toISOString();
+
+        issuedEstimate = {
+          id: `est_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          estimateNumber: generateEstimateNumber(),
+          repairJobId: newJob.id,
+          jobNumber: newJob.jobNumber,
+          customerId: customerId!,
+          customerName: finalCustName,
+          customerPhone: finalCustPhone,
+          items: lineItems,
+          subtotalPaise: estSubtotal,
+          discountPaise: estDiscount,
+          taxPaise: 0,
+          totalPaise: estTotal,
+          status: 'issued',
+          revision: 1,
+          approvalToken: generateTrackingToken(),
+          notes: estimateNotes.trim() || undefined,
+          issuedAt: now,
+          validUntilDays: 7,
+          createdBy: currentUser?.displayName || 'Debasish',
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        await saveEstimate(issuedEstimate);
+        newJob.estimateId = issuedEstimate.id;
+        newJob.status = 'estimate_sent';
+      }
+
       triggerConfetti();
       setCreatedJob(newJob);
+      setCreatedEstimate(issuedEstimate);
       setShowPrintModal(true);
     } catch (err) {
       console.error('Failed to create repair job:', err);
@@ -231,6 +363,7 @@ export const RepairIntakePage: React.FC = () => {
       <div className="space-y-6">
         <IntakeSheetPrint
           job={createdJob}
+          estimate={createdEstimate}
           settings={businessSettings}
           onClose={() => navigate(`/admin/repairs/${createdJob.id}`)}
         />
@@ -620,6 +753,183 @@ export const RepairIntakePage: React.FC = () => {
               min={new Date().toISOString().split('T')[0]}
             />
           </div>
+        </motion.div>
+
+        {/* STEP 5: ESTIMATE TO CUSTOMER (OPTIONAL) */}
+        <motion.div
+          variants={fadeInUp}
+          className="bg-white p-6 rounded-3xl border border-brand-border shadow-xs space-y-4"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-brand-border">
+            <div className="flex items-center gap-2.5">
+              <span className="w-6 h-6 rounded-full bg-brand-orange text-white flex items-center justify-center text-xs font-bold font-mono shadow-xs">
+                5
+              </span>
+              <div>
+                <h2 className="text-xs font-bold text-brand-navy uppercase tracking-wider">
+                  Estimate to Customer (Optional)
+                </h2>
+                <p className="text-[11px] text-brand-secondary">
+                  Quote an estimated repair cost on the job sheet or issue a formal customer approval link.
+                </p>
+              </div>
+            </div>
+
+            {effectiveEstimatedCostPaise > 0 && (
+              <div className="text-xs bg-brand-orange-light/70 border border-brand-orange/30 px-3 py-1.5 rounded-xl flex items-center gap-3">
+                <span className="text-brand-secondary">
+                  Estimate: <strong className="text-brand-navy">{formatPaiseToINR(effectiveEstimatedCostPaise)}</strong>
+                </span>
+                {advancePaise > 0 && (
+                  <span className="text-emerald-700">
+                    Bal: <strong>{formatPaiseToINR(estimatedBalancePaise)}</strong>
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Input
+              label="Estimated Repair Cost (₹)"
+              type="number"
+              min="0"
+              placeholder="e.g. 2500 (leave blank if diagnosis needed first)"
+              value={estimatedCostRupees}
+              onChange={(e) => setEstimatedCostRupees(e.target.value)}
+              disabled={includeFormalEstimate && estimateSubtotalPaise > 0}
+              helperText={
+                includeFormalEstimate && estimateSubtotalPaise > 0
+                  ? 'Calculated automatically from itemized lines below'
+                  : 'Printed on job sheet & carried into final counter billing'
+              }
+            />
+            <Input
+              label="Advance Received at Counter (₹)"
+              type="number"
+              min="0"
+              placeholder="e.g. 500 (optional)"
+              value={advancePaidRupees}
+              onChange={(e) => setAdvancePaidRupees(e.target.value)}
+              helperText="Any booking or part advance paid by customer at intake"
+            />
+          </div>
+
+          <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-brand-light border border-brand-border cursor-pointer hover:border-brand-orange/50 transition-colors">
+            <input
+              type="checkbox"
+              checked={includeFormalEstimate}
+              onChange={(e) => handleToggleFormalEstimate(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-brand-border text-brand-orange focus:ring-brand-orange"
+            />
+            <div className="text-xs">
+              <span className="font-bold text-brand-navy flex items-center gap-1.5">
+                <FileText className="w-3.5 h-3.5 text-brand-orange" />
+                Create &amp; Issue Formal Customer Estimate (Approval Link &amp; WhatsApp)
+              </span>
+              <span className="text-brand-secondary block mt-0.5">
+                Generates a formal itemized estimate with a public approval link you can WhatsApp to the customer directly from the job sheet.
+              </span>
+            </div>
+          </label>
+
+          {includeFormalEstimate && (
+            <div className="space-y-3 pt-2 border-t border-brand-border">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-brand-navy uppercase tracking-wider">
+                  Estimate Line Items
+                </span>
+                <button
+                  type="button"
+                  onClick={handleAddEstimateItem}
+                  className="text-xs font-bold text-brand-orange hover:underline inline-flex items-center gap-1"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" />
+                  <span>Add Line Item</span>
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {estimateItems.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-col sm:flex-row sm:items-center gap-2 bg-brand-light/70 p-2.5 rounded-xl border border-brand-border text-xs"
+                  >
+                    <input
+                      placeholder="Part or service description (e.g. OLED Display + Fitting)"
+                      value={item.description}
+                      onChange={(e) => handleEstimateItemChange(idx, 'description', e.target.value)}
+                      className="flex-1 bg-white border border-brand-border rounded-lg px-2.5 py-1.5 text-xs text-brand-text focus:outline-none"
+                    />
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={item.type}
+                        onChange={(e) => handleEstimateItemChange(idx, 'type', e.target.value)}
+                        className="w-24 bg-white border border-brand-border rounded-lg px-2 py-1.5 text-xs text-brand-text focus:outline-none"
+                      >
+                        <option value="part">Part</option>
+                        <option value="labour">Labour</option>
+                      </select>
+                      <input
+                        type="number"
+                        min="1"
+                        placeholder="Qty"
+                        value={item.quantity}
+                        onChange={(e) => handleEstimateItemChange(idx, 'quantity', parseInt(e.target.value, 10) || 1)}
+                        className="w-16 bg-white border border-brand-border rounded-lg px-2 py-1.5 text-xs text-brand-text text-center focus:outline-none"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        placeholder="₹ Rate"
+                        value={item.unitPriceRupees}
+                        onChange={(e) => handleEstimateItemChange(idx, 'unitPriceRupees', e.target.value)}
+                        className="w-24 bg-white border border-brand-border rounded-lg px-2 py-1.5 text-xs text-brand-text text-right font-medium focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveEstimateItem(idx)}
+                        disabled={estimateItems.length <= 1}
+                        className="p-1.5 text-brand-secondary hover:text-rose-600 disabled:opacity-30"
+                        title="Remove item"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+                <Textarea
+                  label="Estimate Note to Customer (Optional)"
+                  placeholder="e.g. Original quality folder with 30-day warranty..."
+                  value={estimateNotes}
+                  onChange={(e) => setEstimateNotes(e.target.value)}
+                />
+                <div className="bg-brand-light p-4 rounded-2xl border border-brand-border space-y-2 text-xs">
+                  <div className="flex justify-between items-center">
+                    <span className="text-brand-secondary">Subtotal:</span>
+                    <span className="font-bold text-brand-navy">{formatPaiseToINR(estimateSubtotalPaise)}</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-brand-secondary">Discount (₹):</span>
+                    <input
+                      type="number"
+                      min="0"
+                      value={estimateDiscountRupees}
+                      onChange={(e) => setEstimateDiscountRupees(e.target.value)}
+                      className="w-24 bg-white border border-brand-border rounded px-2 py-1 text-right text-xs"
+                    />
+                  </div>
+                  <div className="pt-2 border-t border-brand-border flex justify-between items-center font-black text-brand-navy text-sm">
+                    <span>Total Estimate to Customer:</span>
+                    <span className="text-brand-orange">{formatPaiseToINR(formalEstimateTotalPaise)}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </motion.div>
 
         {/* Submit Bar */}

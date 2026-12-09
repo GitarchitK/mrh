@@ -402,6 +402,8 @@ export async function createRepairJob(jobData: {
   priority: 'low' | 'normal' | 'high' | 'urgent';
   assignedTechnicianId?: string;
   assignedTechnicianName?: string;
+  estimatedCostPaise?: number;
+  advancePaidPaise?: number;
   expectedCompletionAt?: string;
   createdBy: string;
   createdByName: string;
@@ -446,6 +448,8 @@ export async function createRepairJob(jobData: {
     priority: jobData.priority,
     assignedTechnicianId: jobData.assignedTechnicianId,
     assignedTechnicianName: jobData.assignedTechnicianName,
+    estimatedCostPaise: jobData.estimatedCostPaise,
+    advancePaidPaise: jobData.advancePaidPaise,
     receivedAt: now,
     expectedCompletionAt: jobData.expectedCompletionAt,
     createdBy: jobData.createdBy,

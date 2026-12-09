@@ -1,19 +1,56 @@
-import React from 'react';
-import { RepairJob, BusinessSettings } from '../../types';
+import React, { useState } from 'react';
+import { RepairJob, Estimate, BusinessSettings } from '../../types';
 import { formatDate, formatDateTime, formatPhoneNumber } from '../../lib/utils';
-import { Printer } from 'lucide-react';
+import { formatPaiseToINR } from '../../lib/money';
+import { createWhatsAppUrl, WhatsAppTemplates } from '../../lib/whatsapp';
+import { Printer, MessageSquare, Copy, Check } from 'lucide-react';
 import { Button } from '../ui/Button';
 
 interface IntakeSheetPrintProps {
   job: RepairJob;
+  estimate?: Estimate | null;
   settings: BusinessSettings;
   onClose?: () => void;
 }
 
-export const IntakeSheetPrint: React.FC<IntakeSheetPrintProps> = ({ job, settings, onClose }) => {
+export const IntakeSheetPrint: React.FC<IntakeSheetPrintProps> = ({ job, estimate, settings, onClose }) => {
+  const [copiedLink, setCopiedLink] = useState(false);
+
   const handlePrint = () => {
     window.print();
   };
+
+  const estimatedTotalPaise = estimate?.totalPaise || job.estimatedCostPaise || 0;
+  const advancePaidPaise = job.advancePaidPaise || 0;
+  const hasEstimateInfo = Boolean(estimate) || estimatedTotalPaise > 0 || advancePaidPaise > 0;
+  const balanceEstimatePaise = Math.max(0, estimatedTotalPaise - advancePaidPaise);
+  const approvalUrl = estimate?.approvalToken
+    ? `${window.location.origin}/estimate-approval/${estimate.approvalToken}`
+    : undefined;
+
+  const handleCopyApprovalLink = () => {
+    if (!approvalUrl) return;
+    navigator.clipboard.writeText(approvalUrl);
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 2500);
+  };
+
+  const whatsappEstimateHref =
+    estimatedTotalPaise > 0
+      ? createWhatsAppUrl(
+          WhatsAppTemplates.jobsheetEstimate({
+            jobNumber: job.jobNumber,
+            customerName: job.customerName,
+            device: `${job.brand} ${job.model}`,
+            reportedProblem: job.reportedProblem,
+            estimatedTotal: formatPaiseToINR(estimatedTotalPaise),
+            advancePaid: advancePaidPaise > 0 ? formatPaiseToINR(advancePaidPaise) : undefined,
+            balancePayable: advancePaidPaise > 0 ? formatPaiseToINR(balanceEstimatePaise) : undefined,
+            approvalLink: approvalUrl,
+          }),
+          job.customerPhone
+        )
+      : undefined;
 
   return (
     <div className="bg-white text-black p-6 sm:p-10 max-w-3xl mx-auto font-sans">
@@ -23,7 +60,29 @@ export const IntakeSheetPrint: React.FC<IntakeSheetPrintProps> = ({ job, setting
           <h2 className="text-lg font-bold text-gray-900">Print Repair Intake Sheet</h2>
           <p className="text-xs text-gray-500">Provide this physical receipt to the customer upon intake.</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {approvalUrl && (
+            <Button
+              size="sm"
+              variant="outline"
+              leftIcon={copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+              onClick={handleCopyApprovalLink}
+            >
+              {copiedLink ? 'Link Copied' : 'Copy Approval Link'}
+            </Button>
+          )}
+          {whatsappEstimateHref && (
+            <a href={whatsappEstimateHref} target="_blank" rel="noopener noreferrer">
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-emerald-800 border-emerald-300 hover:bg-emerald-50"
+                leftIcon={<MessageSquare className="w-3.5 h-3.5 text-emerald-600" />}
+              >
+                WhatsApp Estimate
+              </Button>
+            </a>
+          )}
           {onClose && (
             <Button size="sm" variant="outline" onClick={onClose}>
               Close
@@ -116,6 +175,88 @@ export const IntakeSheetPrint: React.FC<IntakeSheetPrintProps> = ({ job, setting
                 Counter Inspection Notes:
               </div>
               <p className="text-gray-800">{job.inspectionNotes}</p>
+            </div>
+          )}
+
+          {hasEstimateInfo && (
+            <div className="border border-gray-300 rounded p-3.5 bg-gray-50">
+              <div className="flex items-center justify-between border-b border-gray-200 pb-2 mb-2.5">
+                <div>
+                  <div className="font-bold text-gray-900 uppercase tracking-wider text-[11px]">
+                    Estimate to Customer
+                  </div>
+                  {estimate && (
+                    <div className="text-[10px] text-gray-600 font-mono">
+                      Ref: {estimate.estimateNumber} &bull; Status: {estimate.status.toUpperCase()}
+                    </div>
+                  )}
+                </div>
+                {estimatedTotalPaise > 0 && (
+                  <div className="text-right">
+                    <span className="text-[10px] text-gray-500 uppercase block">Estimated Total</span>
+                    <span className="text-sm font-black text-gray-900">{formatPaiseToINR(estimatedTotalPaise)}</span>
+                  </div>
+                )}
+              </div>
+
+              {estimate && estimate.items.length > 0 && (
+                <table className="w-full text-[11px] mb-2.5 border-collapse">
+                  <thead>
+                    <tr className="border-b border-gray-300 text-left text-gray-600 uppercase text-[10px]">
+                      <th className="py-1 pr-2">Description</th>
+                      <th className="py-1 px-2">Type</th>
+                      <th className="py-1 px-2 text-center">Qty</th>
+                      <th className="py-1 pl-2 text-right">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {estimate.items.map((item, idx) => (
+                      <tr key={item.id || idx}>
+                        <td className="py-1 pr-2 font-medium text-gray-900">{item.description}</td>
+                        <td className="py-1 px-2 capitalize text-gray-600">{item.type}</td>
+                        <td className="py-1 px-2 text-center text-gray-700">{item.quantity}</td>
+                        <td className="py-1 pl-2 text-right font-semibold text-gray-900">
+                          {formatPaiseToINR(item.totalPaise)}
+                        </td>
+                      </tr>
+                    ))}
+                    {estimate.discountPaise > 0 && (
+                      <tr>
+                        <td colSpan={3} className="py-1 pr-2 text-right text-gray-600">
+                          Discount:
+                        </td>
+                        <td className="py-1 pl-2 text-right font-semibold text-gray-900">
+                          -{formatPaiseToINR(estimate.discountPaise)}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              )}
+
+              <div className="grid grid-cols-3 gap-3 text-[11px] pt-1">
+                <div>
+                  <span className="text-gray-500 block">Estimated Cost:</span>
+                  <span className="font-bold text-gray-900">{formatPaiseToINR(estimatedTotalPaise)}</span>
+                </div>
+                <div>
+                  <span className="text-gray-500 block">Advance Paid:</span>
+                  <span className="font-bold text-gray-900">{formatPaiseToINR(advancePaidPaise)}</span>
+                </div>
+                <div>
+                  <span className="text-gray-500 block">Est. Balance Payable:</span>
+                  <span className="font-bold text-gray-900">{formatPaiseToINR(balanceEstimatePaise)}</span>
+                </div>
+              </div>
+
+              {estimate?.notes && (
+                <p className="text-[10px] text-gray-700 mt-2 pt-1.5 border-t border-gray-200">
+                  <span className="font-semibold">Note:</span> {estimate.notes}
+                </p>
+              )}
+              <p className="text-[10px] text-gray-500 mt-2 italic">
+                * Estimate is indicative based on initial inspection. Any additional parts/work will be communicated for customer approval before proceeding.
+              </p>
             </div>
           )}
         </div>

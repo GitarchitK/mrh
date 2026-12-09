@@ -17,6 +17,8 @@ export interface ParsedJobsheetData {
   accessoriesReceived?: string;
   devicePasscodeOrPattern?: string;
   priority?: RepairPriority;
+  estimatedCostRupees?: string;
+  advancePaidRupees?: string;
   rawTranslated: string;
 }
 
@@ -151,6 +153,16 @@ export const parseJobsheetVoice = (text: string): ParsedJobsheetData => {
   } else if (/scratched|dented|bent|back glass cracked|heavy scratches/i.test(clean)) {
     const matched = clean.match(/\b(scratched|dented|bent|back glass cracked|heavy scratches)\b/i);
     if (matched) result.conditionAtIntake = matched[0];
+  }
+
+  // 8b. Estimated Cost & Advance
+  const estMatch = clean.match(/(?:estimate|estimated cost|quote|quotation|total cost|cost)(?:\s+(?:is|of))?\s*(?:rs\.?|inr|₹)?\s*(\d{2,6})/i);
+  if (estMatch) {
+    result.estimatedCostRupees = estMatch[1];
+  }
+  const advMatch = clean.match(/(?:advance|paid advance|token amount|deposit)(?:\s+(?:is|of))?\s*(?:rs\.?|inr|₹)?\s*(\d{2,6})/i);
+  if (advMatch) {
+    result.advancePaidRupees = advMatch[1];
   }
 
   // 9. Reported Problem extraction

@@ -46,6 +46,35 @@ export const WhatsAppTemplates = {
     return msg;
   },
 
+  jobsheetEstimate: (params: {
+    jobNumber: string;
+    customerName: string;
+    device: string;
+    reportedProblem?: string;
+    estimatedTotal: string;
+    advancePaid?: string;
+    balancePayable?: string;
+    approvalLink?: string;
+  }) => {
+    let msg = `Hello ${params.customerName}, here is the repair estimate from Mobile Repairing House, Dunlop for your ${params.device} (Job #${params.jobNumber}).`;
+    if (params.reportedProblem) {
+      msg += `\nReported Issue: ${params.reportedProblem}`;
+    }
+    msg += `\nEstimated Repair Cost: ${params.estimatedTotal}`;
+    if (params.advancePaid) {
+      msg += `\nAdvance Paid: ${params.advancePaid}`;
+    }
+    if (params.balancePayable) {
+      msg += `\nEstimated Balance: ${params.balancePayable}`;
+    }
+    if (params.approvalLink) {
+      msg += `\n\nPlease review and approve your estimate here: ${params.approvalLink}`;
+    } else {
+      msg += `\n\nPlease confirm if you would like us to proceed with the repair.`;
+    }
+    return msg;
+  },
+
   repairReadyForCollection: (jobNumber: string, customerName: string) =>
     `Hello ${customerName}, good news! Your device under repair job ${jobNumber} is ready for collection at Mobile Repairing House, Bhajan Complex, Dunlop.`,
 };

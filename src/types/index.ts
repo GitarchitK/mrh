@@ -185,6 +185,8 @@ export interface RepairJob {
   priority: RepairPriority;
   assignedTechnicianId?: string;
   assignedTechnicianName?: string;
+  estimatedCostPaise?: number;
+  advancePaidPaise?: number;
   receivedAt: string;
   expectedCompletionAt?: string;
   completedAt?: string;

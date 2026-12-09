@@ -20,6 +20,9 @@ import {
   Send,
   AlertTriangle,
   Sparkles,
+  Copy,
+  Check,
+  Edit3,
 } from 'lucide-react';
 import {
   getRepairJobById,
@@ -46,6 +49,7 @@ import { Button } from '../../components/ui/Button';
 import { Input, Textarea, Select } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { IntakeSheetPrint } from '../../components/print/IntakeSheetPrint';
+import { JobEstimateModal } from '../../components/repairs/JobEstimateModal';
 import { formatDateTime, formatDate, formatPhoneNumber } from '../../lib/utils';
 import { formatPaiseToINR } from '../../lib/money';
 import { createWhatsAppUrl, WhatsAppTemplates } from '../../lib/whatsapp';
@@ -78,6 +82,10 @@ export const RepairDetailPage: React.FC = () => {
 
   // Print Sheet Modal
   const [printModalOpen, setPrintModalOpen] = useState(false);
+
+  // Estimate to Customer Modal & Copy State
+  const [estimateModalOpen, setEstimateModalOpen] = useState(false);
+  const [copiedEstimateLink, setCopiedEstimateLink] = useState(false);
 
   const loadJob = async () => {
     if (!repairId) return;
@@ -441,44 +449,159 @@ export const RepairDetailPage: React.FC = () => {
           >
             <div className="flex items-center justify-between">
               <span className="font-bold text-brand-navy uppercase text-[11px] tracking-wider">
-                Repair Estimate
+                Estimate to Customer
               </span>
               {estimate && <StatusBadge status={estimate.status} size="sm" />}
             </div>
 
             {estimate ? (
               <div className="space-y-3">
-                <div className="p-3.5 bg-brand-light rounded-2xl border border-brand-border">
+                <div className="p-3.5 bg-brand-light rounded-2xl border border-brand-border space-y-1.5">
                   <div className="flex justify-between items-center">
                     <span className="font-mono font-bold text-brand-navy">{estimate.estimateNumber}</span>
                     <span className="font-black text-brand-orange text-sm">
                       {formatPaiseToINR(estimate.totalPaise)}
                     </span>
                   </div>
-                  <div className="text-[10px] text-brand-secondary mt-1">
+                  <div className="text-[10px] text-brand-secondary">
                     {estimate.items.length} line items &bull; Issued {formatDate(estimate.issuedAt)}
                   </div>
+                  {job.advancePaidPaise && job.advancePaidPaise > 0 ? (
+                    <div className="pt-1 border-t border-brand-border/70 flex justify-between text-[11px]">
+                      <span className="text-brand-secondary">Advance Paid: {formatPaiseToINR(job.advancePaidPaise)}</span>
+                      <span className="font-bold text-brand-navy">
+                        Bal: {formatPaiseToINR(Math.max(0, estimate.totalPaise - job.advancePaidPaise))}
+                      </span>
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="space-y-1.5">
+                  <a
+                    href={createWhatsAppUrl(
+                      WhatsAppTemplates.jobsheetEstimate({
+                        jobNumber: job.jobNumber,
+                        customerName: job.customerName,
+                        device: `${job.brand} ${job.model}`,
+                        reportedProblem: job.reportedProblem,
+                        estimatedTotal: formatPaiseToINR(estimate.totalPaise),
+                        advancePaid: job.advancePaidPaise ? formatPaiseToINR(job.advancePaidPaise) : undefined,
+                        balancePayable: job.advancePaidPaise
+                          ? formatPaiseToINR(Math.max(0, estimate.totalPaise - job.advancePaidPaise))
+                          : undefined,
+                        approvalLink: `${window.location.origin}/estimate-approval/${estimate.approvalToken}`,
+                      }),
+                      job.customerPhone
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block w-full"
+                  >
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      className="w-full text-xs bg-emerald-600 hover:bg-emerald-700"
+                      leftIcon={<MessageSquare className="w-3.5 h-3.5" />}
+                    >
+                      Send Estimate on WhatsApp
+                    </Button>
+                  </a>
+
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="w-full text-xs"
+                      leftIcon={copiedEstimateLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      onClick={() => {
+                        navigator.clipboard.writeText(`${window.location.origin}/estimate-approval/${estimate.approvalToken}`);
+                        setCopiedEstimateLink(true);
+                        setTimeout(() => setCopiedEstimateLink(false), 2500);
+                      }}
+                    >
+                      {copiedEstimateLink ? 'Copied!' : 'Copy Link'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="w-full text-xs"
+                      leftIcon={<Edit3 className="w-3.5 h-3.5" />}
+                      onClick={() => setEstimateModalOpen(true)}
+                    >
+                      Edit Estimate
+                    </Button>
+                  </div>
+
                   <Link to={`/estimate-approval/${estimate.approvalToken}`} target="_blank" className="block w-full">
                     <Button size="sm" variant="outline" className="w-full text-xs">
-                      Customer Public Approval Link
+                      Preview Customer Approval Page
                     </Button>
                   </Link>
                 </div>
               </div>
             ) : (
-              <div className="space-y-3 text-center py-2">
-                <p className="text-brand-secondary">No estimate generated for this repair yet.</p>
-                <Link
-                  to={`/admin/estimates?newForJob=${job.id}&name=${encodeURIComponent(job.customerName)}&phone=${encodeURIComponent(job.customerPhone)}&jobNumber=${job.jobNumber}&custId=${job.customerId}`}
-                  className="block w-full"
+              <div className="space-y-3 py-1">
+                {job.estimatedCostPaise && job.estimatedCostPaise > 0 ? (
+                  <div className="p-3.5 bg-brand-light rounded-2xl border border-brand-border space-y-1">
+                    <div className="flex justify-between items-center">
+                      <span className="text-brand-secondary font-semibold">Intake Estimate:</span>
+                      <span className="font-black text-brand-orange text-sm">
+                        {formatPaiseToINR(job.estimatedCostPaise)}
+                      </span>
+                    </div>
+                    {job.advancePaidPaise && job.advancePaidPaise > 0 ? (
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-brand-secondary">Advance Paid: {formatPaiseToINR(job.advancePaidPaise)}</span>
+                        <span className="font-bold text-brand-navy">
+                          Bal: {formatPaiseToINR(Math.max(0, job.estimatedCostPaise - job.advancePaidPaise))}
+                        </span>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <p className="text-brand-secondary text-center">No estimate generated for this repair yet.</p>
+                )}
+
+                {job.estimatedCostPaise && job.estimatedCostPaise > 0 ? (
+                  <a
+                    href={createWhatsAppUrl(
+                      WhatsAppTemplates.jobsheetEstimate({
+                        jobNumber: job.jobNumber,
+                        customerName: job.customerName,
+                        device: `${job.brand} ${job.model}`,
+                        reportedProblem: job.reportedProblem,
+                        estimatedTotal: formatPaiseToINR(job.estimatedCostPaise),
+                        advancePaid: job.advancePaidPaise ? formatPaiseToINR(job.advancePaidPaise) : undefined,
+                        balancePayable: job.advancePaidPaise
+                          ? formatPaiseToINR(Math.max(0, job.estimatedCostPaise - job.advancePaidPaise))
+                          : undefined,
+                      }),
+                      job.customerPhone
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block w-full"
+                  >
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="w-full text-xs text-emerald-800 border-emerald-300 hover:bg-emerald-50"
+                      leftIcon={<MessageSquare className="w-3.5 h-3.5 text-emerald-600" />}
+                    >
+                      WhatsApp Estimate to Customer
+                    </Button>
+                  </a>
+                ) : null}
+
+                <Button
+                  size="sm"
+                  variant="primary"
+                  className="w-full"
+                  leftIcon={<PlusCircle className="w-3.5 h-3.5" />}
+                  onClick={() => setEstimateModalOpen(true)}
                 >
-                  <Button size="sm" variant="primary" className="w-full" leftIcon={<PlusCircle className="w-3.5 h-3.5" />}>
-                    Create Estimate
-                  </Button>
-                </Link>
+                  {job.estimatedCostPaise ? 'Create Formal Approval Estimate' : 'Create & Send Estimate'}
+                </Button>
               </div>
             )}
           </motion.div>
@@ -630,12 +753,23 @@ export const RepairDetailPage: React.FC = () => {
           <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 shadow-2xl">
             <IntakeSheetPrint
               job={job}
+              estimate={estimate}
               settings={settings}
               onClose={() => setPrintModalOpen(false)}
             />
           </div>
         </div>
       )}
+
+      {/* Estimate to Customer Modal */}
+      <JobEstimateModal
+        isOpen={estimateModalOpen}
+        onClose={() => setEstimateModalOpen(false)}
+        job={job}
+        existingEstimate={estimate}
+        actorName={currentUser?.displayName || 'Debasish'}
+        onSaved={loadJob}
+      />
     </motion.div>
   );
 };
